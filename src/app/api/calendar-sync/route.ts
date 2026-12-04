@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { syncCalendar } from "@/lib/server/calendar-sync";
+import { diagnoseDay, syncCalendar } from "@/lib/server/calendar-sync";
 import { getAdminClient, requireAdmin } from "@/lib/server/supabase-admin";
 
 export const dynamic = "force-dynamic";
@@ -38,18 +38,37 @@ export async function POST(request: Request) {
     );
   }
 
-  const body = (await request.json().catch(() => ({}))) as { origen?: string };
+  const body = (await request.json().catch(() => ({}))) as { origen?: string; accion?: string; fecha?: string };
+
+  if (body.accion === "diagnostico") {
+    if (!body.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(body.fecha)) {
+      return NextResponse.json({ ok: false, mensaje: "Fecha no valida." }, { status: 400 });
+    }
+    try {
+      const result = await diagnoseDay(check.client, icsUrl(), body.fecha);
+      return NextResponse.json({ ok: true, ...result });
+    } catch (error) {
+      return NextResponse.json({ ok: false, mensaje: error instanceof Error ? error.message : "Error" }, { status: 502 });
+    }
+  }
+
   const origen = body.origen === "AUTOMATICA" ? "AUTOMATICA" : "MANUAL";
 
   if (origen === "AUTOMATICA") {
     const { data: last } = await check.client
       .from("calendario_sincronizaciones")
-      .select("iniciado_at")
+      .select("iniciado_at, ok, mensaje, errores")
       .order("iniciado_at", { ascending: false })
       .limit(1)
       .maybeSingle();
     if (last?.iniciado_at && Date.now() - new Date(last.iniciado_at as string).getTime() < MIN_MINUTES_BETWEEN_AUTO_SYNCS * 60000) {
-      return NextResponse.json({ ok: true, omitida: true, mensaje: "Sincronizada hace pocos minutos." });
+      return NextResponse.json({
+        ok: true,
+        omitida: true,
+        mensaje: "Sincronizada hace pocos minutos.",
+        ultima: { iniciado_at: last.iniciado_at, ok: last.ok, mensaje: last.mensaje },
+        errores: last.errores ?? []
+      });
     }
   }
 

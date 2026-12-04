@@ -1227,6 +1227,16 @@ h3 {
   margin: 6px 0 0;
 }
 
+.maintenance-record.is-editing {
+  border-left-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.maintenance-editing {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(230, 174, 46, 0.18);
+}
+
 .maintenance-record__meta {
   display: grid;
   gap: 4px;
@@ -1393,6 +1403,28 @@ h3 {
   border-left-color: #a0aab5;
   opacity: 0.6;
   text-decoration: line-through;
+}
+
+.service-card--outsourced {
+  border-left-color: #7c5cc4;
+  background: #f5f1fd;
+}
+
+.outsourced-tag {
+  justify-self: start;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: #e9e1fb;
+  color: #5b3ea8;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.service-card__money small {
+  color: var(--muted);
+  font-weight: 700;
 }
 
 .service-card--unassigned {
@@ -1962,6 +1994,47 @@ h3 {
   font-weight: 700;
   text-decoration: underline;
   cursor: pointer;
+}
+
+.link-button--danger {
+  color: var(--danger);
+}
+
+.sync-errors {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(196, 50, 31, 0.25);
+  background: var(--danger-soft);
+}
+
+.sync-error {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+
+.sync-error p {
+  margin: 4px 0 0;
+  color: var(--text);
+}
+
+.sync-details summary {
+  cursor: pointer;
+  color: var(--danger);
+  font-weight: 700;
+  font-size: 0.86rem;
+  margin-top: 4px;
+}
+
+.sync-details .sync-errors {
+  margin-top: 8px;
 }
 
 .finance-box {

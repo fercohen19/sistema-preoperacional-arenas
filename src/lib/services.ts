@@ -31,10 +31,15 @@ export interface ServiceRecord {
   iniciado_at: string | null;
   finalizado_at: string | null;
   observaciones_conductor: string | null;
+  tercerizado: boolean;
+  tercero_nombre: string | null;
+  tercero_placa: string | null;
+  tercero_conductor: string | null;
+  tercero_telefono: string | null;
 }
 
 export const SERVICE_COLUMNS =
-  "id, fecha, hora_inicio, hora_fin, titulo, cliente, contrato_referencia, origen, destino, pasajeros, descripcion, ruta_id, vehiculo_id, conductor_id, estado, origen_registro, google_event_uid, iniciado_at, finalizado_at, observaciones_conductor";
+  "id, fecha, hora_inicio, hora_fin, titulo, cliente, contrato_referencia, origen, destino, pasajeros, descripcion, ruta_id, vehiculo_id, conductor_id, estado, origen_registro, google_event_uid, iniciado_at, finalizado_at, observaciones_conductor, tercerizado, tercero_nombre, tercero_placa, tercero_conductor, tercero_telefono";
 
 export interface RouteRecord {
   id: string;
@@ -200,6 +205,7 @@ export function findConflicts(
 
 export interface WeeklyDriverSummary {
   conductorId: string | null;
+  tercerizado: boolean;
   asignados: number;
   completados: number;
   enCurso: number;
@@ -210,10 +216,10 @@ export interface WeeklyDriverSummary {
 export function summarizeByDriver(services: ServiceRecord[]) {
   const map = new Map<string, WeeklyDriverSummary>();
   services.forEach((service) => {
-    const key = service.conductor_id ?? "SIN_ASIGNAR";
+    const key = service.tercerizado ? "TERCERIZADO" : service.conductor_id ?? "SIN_ASIGNAR";
     const current =
       map.get(key) ??
-      { conductorId: service.conductor_id, asignados: 0, completados: 0, enCurso: 0, cancelados: 0, pendientes: 0 };
+      { conductorId: service.tercerizado ? null : service.conductor_id, tercerizado: Boolean(service.tercerizado), asignados: 0, completados: 0, enCurso: 0, cancelados: 0, pendientes: 0 };
     if (service.estado === "CANCELADO") current.cancelados += 1;
     else {
       current.asignados += 1;
@@ -291,10 +297,13 @@ export interface ServiceFinanceRecord {
   fecha_pago: string | null;
   factura_numero: string | null;
   notas: string | null;
+  pago_tercero: number;
+  estado_pago_tercero: PaymentStatus;
+  fecha_pago_tercero: string | null;
 }
 
 export const FINANCE_COLUMNS =
-  "servicio_id, valor_servicio, costo_conductor, costo_peajes, peajes_cantidad, otros_costos, estado_pago, fecha_pago, factura_numero, notas";
+  "servicio_id, valor_servicio, costo_conductor, costo_peajes, peajes_cantidad, otros_costos, estado_pago, fecha_pago, factura_numero, notas, pago_tercero, estado_pago_tercero, fecha_pago_tercero";
 
 export function normalizeFinance(row: Partial<ServiceFinanceRecord> & { servicio_id: string }): ServiceFinanceRecord {
   return {
@@ -307,13 +316,20 @@ export function normalizeFinance(row: Partial<ServiceFinanceRecord> & { servicio
     estado_pago: (row.estado_pago as PaymentStatus) ?? "PENDIENTE",
     fecha_pago: row.fecha_pago ?? null,
     factura_numero: row.factura_numero ?? null,
-    notas: row.notas ?? null
+    notas: row.notas ?? null,
+    pago_tercero: Number(row.pago_tercero ?? 0),
+    estado_pago_tercero: (row.estado_pago_tercero as PaymentStatus) ?? "PENDIENTE",
+    fecha_pago_tercero: row.fecha_pago_tercero ?? null
   };
 }
 
-export function directCosts(finance: Pick<ServiceFinanceRecord, "costo_conductor" | "costo_peajes" | "otros_costos"> | undefined) {
+export function directCosts(
+  finance: Pick<ServiceFinanceRecord, "costo_conductor" | "costo_peajes" | "otros_costos"> & { pago_tercero?: number } | undefined
+) {
   if (!finance) return 0;
-  return Number(finance.costo_conductor) + Number(finance.costo_peajes) + Number(finance.otros_costos);
+  return (
+    Number(finance.costo_conductor) + Number(finance.costo_peajes) + Number(finance.otros_costos) + Number(finance.pago_tercero ?? 0)
+  );
 }
 
 const copFormatter = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 });

@@ -45,6 +45,51 @@ import { StatusPill } from "./status-pill";
 
 type Tab = "agenda" | "resumen" | "calendar";
 
+type SyncErrorView = { fecha: string; hora: string; titulo: string; accion: string; motivo: string };
+
+/** Los registros antiguos guardaban el error como texto; los nuevos como objeto. */
+function normalizeSyncErrors(value: unknown): SyncErrorView[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((item) => {
+    if (item && typeof item === "object") {
+      const row = item as Partial<SyncErrorView>;
+      return { fecha: row.fecha ?? "", hora: row.hora ?? "", titulo: row.titulo ?? "", accion: row.accion ?? "", motivo: row.motivo ?? "" };
+    }
+    const text = String(item);
+    const match = text.match(/^(\d{4}-\d{2}-\d{2})\s+(.*?):\s(.*)$/);
+    return match
+      ? { fecha: match[1], hora: "", titulo: match[2], accion: "", motivo: match[3] }
+      : { fecha: "", hora: "", titulo: "", accion: "", motivo: text };
+  });
+}
+
+const ACTION_LABEL: Record<string, string> = { crear: "No se creo", actualizar: "No se actualizo", cancelar: "No se cancelo" };
+
+function SyncErrorList({ errors, onGoTo }: { errors: SyncErrorView[]; onGoTo?: (fecha: string) => void }) {
+  return (
+    <div className="sync-errors">
+      {errors.map((error, index) => (
+        <div className="sync-error" key={`${error.fecha}-${error.titulo}-${index}`}>
+          <div>
+            <strong>
+              {error.fecha ? formatShortDate(error.fecha) : "Sin fecha"}
+              {error.hora ? ` · ${error.hora}` : ""} — {error.titulo || "Evento"}
+            </strong>
+            <p>
+              {ACTION_LABEL[error.accion] ? <span className="status-pill status-pill--danger">{ACTION_LABEL[error.accion]}</span> : null} {error.motivo}
+            </p>
+          </div>
+          {onGoTo && error.fecha ? (
+            <button className="ghost-button small-button" onClick={() => onGoTo(error.fecha)} type="button">
+              Ver dia
+            </button>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 type Draft = {
   id: string;
   fecha: string;
@@ -67,6 +112,13 @@ type Draft = {
   costo_peajes: string;
   otros_costos: string;
   estado_pago: PaymentStatus;
+  tercerizado: boolean;
+  tercero_nombre: string;
+  tercero_placa: string;
+  tercero_conductor: string;
+  tercero_telefono: string;
+  pago_tercero: string;
+  estado_pago_tercero: PaymentStatus;
 };
 
 const financeDraft = (finance?: ServiceFinanceRecord) => ({
@@ -75,8 +127,18 @@ const financeDraft = (finance?: ServiceFinanceRecord) => ({
   peajes_cantidad: finance?.peajes_cantidad ? String(finance.peajes_cantidad) : "",
   costo_peajes: moneyInput(finance?.costo_peajes ?? 0),
   otros_costos: moneyInput(finance?.otros_costos ?? 0),
-  estado_pago: finance?.estado_pago ?? ("PENDIENTE" as PaymentStatus)
+  estado_pago: finance?.estado_pago ?? ("PENDIENTE" as PaymentStatus),
+  pago_tercero: moneyInput(finance?.pago_tercero ?? 0),
+  estado_pago_tercero: finance?.estado_pago_tercero ?? ("PENDIENTE" as PaymentStatus)
 });
+
+const emptyThirdParty = {
+  tercerizado: false,
+  tercero_nombre: "",
+  tercero_placa: "",
+  tercero_conductor: "",
+  tercero_telefono: ""
+};
 
 const emptyDraft = (fecha: string): Draft => ({
   id: "",
@@ -94,6 +156,7 @@ const emptyDraft = (fecha: string): Draft => ({
   vehiculo_id: "",
   conductor_id: "",
   estado: "PROGRAMADO",
+  ...emptyThirdParty,
   ...financeDraft()
 });
 
@@ -114,7 +177,12 @@ function draftFromService(service: ServiceRecord, finance?: ServiceFinanceRecord
     ruta_id: service.ruta_id ?? "",
     vehiculo_id: service.vehiculo_id ?? "",
     conductor_id: service.conductor_id ?? "",
-    estado: service.estado
+    estado: service.estado,
+    tercerizado: Boolean(service.tercerizado),
+    tercero_nombre: service.tercero_nombre ?? "",
+    tercero_placa: service.tercero_placa ?? "",
+    tercero_conductor: service.tercero_conductor ?? "",
+    tercero_telefono: service.tercero_telefono ?? ""
   };
 }
 
@@ -131,9 +199,14 @@ function draftToRow(draft: Draft) {
     pasajeros: draft.pasajeros.trim() ? Number(draft.pasajeros) : null,
     descripcion: draft.descripcion.trim() || null,
     ruta_id: draft.ruta_id || null,
-    vehiculo_id: draft.vehiculo_id || null,
-    conductor_id: draft.conductor_id || null,
+    vehiculo_id: draft.tercerizado ? null : draft.vehiculo_id || null,
+    conductor_id: draft.tercerizado ? null : draft.conductor_id || null,
     estado: draft.estado,
+    tercerizado: draft.tercerizado,
+    tercero_nombre: draft.tercerizado ? draft.tercero_nombre.trim() || null : null,
+    tercero_placa: draft.tercerizado ? draft.tercero_placa.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10) || null : null,
+    tercero_conductor: draft.tercerizado ? draft.tercero_conductor.trim() || null : null,
+    tercero_telefono: draft.tercerizado ? draft.tercero_telefono.trim() || null : null,
     updated_at: new Date().toISOString()
   };
 }
@@ -154,11 +227,19 @@ export function ServicesAdminPanel() {
   const [message, setMessage] = useState<{ tone: "ok" | "danger" | "warn"; text: string } | null>(null);
   const [finances, setFinances] = useState<Record<string, ServiceFinanceRecord>>({});
   const [assignments, setAssignments] = useState<Array<{ vehiculo_id: string; conductor_id: string }>>([]);
-  const [syncState, setSyncState] = useState<{ running: boolean; text: string; tone: "ok" | "warn" | "danger" | "muted" }>({
+  const [syncState, setSyncState] = useState<{
+    running: boolean;
+    text: string;
+    tone: "ok" | "warn" | "danger" | "muted";
+    errors: SyncErrorView[];
+  }>({
     running: false,
     text: "",
-    tone: "muted"
+    tone: "muted",
+    errors: []
   });
+  const [showSyncErrors, setShowSyncErrors] = useState(false);
+  const [thirdPartyHistory, setThirdPartyHistory] = useState<string[]>([]);
   const today = todayBogota();
   const days = useMemo(() => weekDays(weekStart), [weekStart]);
 
@@ -177,7 +258,7 @@ export function ServicesAdminPanel() {
 
   const runCalendarSync = useCallback(
     async (origen: "MANUAL" | "AUTOMATICA") => {
-      setSyncState({ running: true, text: "Sincronizando con Google Calendar...", tone: "muted" });
+      setSyncState({ running: true, text: "Sincronizando con Google Calendar...", tone: "muted", errors: [] });
       const { data, status } = await authedFetch<{
         ok?: boolean;
         omitida?: boolean;
@@ -186,25 +267,36 @@ export function ServicesAdminPanel() {
         creados?: number;
         actualizados?: number;
         cancelados?: number;
-        errores?: string[];
+        errores?: unknown[];
+        ultima?: { iniciado_at: string; ok: boolean; mensaje: string | null };
       }>("/api/calendar-sync", { method: "POST", body: JSON.stringify({ origen }) });
       if (status === 400 && data.configurado === false) {
-        setSyncState({ running: false, text: "Google Calendar aun no esta enlazado.", tone: "warn" });
+        setSyncState({ running: false, text: "Google Calendar aun no esta enlazado.", tone: "warn", errors: [] });
         return;
       }
       if (!data.ok) {
-        setSyncState({ running: false, text: data.mensaje ?? "No fue posible sincronizar.", tone: "danger" });
+        setSyncState({ running: false, text: data.mensaje ?? "No fue posible sincronizar.", tone: "danger", errors: normalizeSyncErrors(data.errores) });
         return;
       }
       if (data.omitida) {
-        setSyncState({ running: false, text: "Google Calendar al dia.", tone: "ok" });
+        const pending = normalizeSyncErrors(data.errores);
+        const when = data.ultima?.iniciado_at
+          ? new Date(data.ultima.iniciado_at).toLocaleTimeString("es-CO", { timeZone: "America/Bogota", hour: "2-digit", minute: "2-digit" })
+          : "";
+        setSyncState({
+          running: false,
+          text: `Google Calendar al dia (ultima lectura ${when})${pending.length ? `, ${pending.length} evento(s) con error` : ""}.`,
+          tone: pending.length ? "warn" : "ok",
+          errors: pending
+        });
         return;
       }
       const changes = (data.creados ?? 0) + (data.actualizados ?? 0) + (data.cancelados ?? 0);
       setSyncState({
         running: false,
         text: `Google Calendar sincronizado: ${data.creados ?? 0} nuevos, ${data.actualizados ?? 0} actualizados, ${data.cancelados ?? 0} cancelados${data.errores?.length ? `, ${data.errores.length} con error` : ""}.`,
-        tone: data.errores?.length ? "warn" : "ok"
+        tone: data.errores?.length ? "warn" : "ok",
+        errors: normalizeSyncErrors(data.errores)
       });
       if (changes) void loadWeek();
     },
@@ -222,6 +314,16 @@ export function ServicesAdminPanel() {
       setDrivers(fleet.drivers);
       setVehicles(fleet.vehicles);
       setAssignments(await loadActiveAssignments());
+      if (supabase) {
+        const { data: thirdRows } = await supabase
+          .from("servicios")
+          .select("tercero_nombre")
+          .eq("tercerizado", true)
+          .not("tercero_nombre", "is", null)
+          .order("fecha", { ascending: false })
+          .limit(300);
+        setThirdPartyHistory((thirdRows ?? []).map((row) => row.tercero_nombre as string));
+      }
       if (supabase) {
         const { data } = await supabase.from("rutas").select(ROUTE_COLUMNS).eq("activa", true).order("nombre");
         setRoutes((data ?? []) as RouteRecord[]);
@@ -243,7 +345,12 @@ export function ServicesAdminPanel() {
     () =>
       services.filter(
         (service) =>
-          (!filterDriver || (filterDriver === "NONE" ? !service.conductor_id : service.conductor_id === filterDriver)) &&
+          (!filterDriver ||
+            (filterDriver === "NONE"
+              ? !service.conductor_id && !service.tercerizado
+              : filterDriver === "TERCERO"
+                ? service.tercerizado
+                : service.conductor_id === filterDriver)) &&
           (!filterVehicle || service.vehiculo_id === filterVehicle)
       ),
     [filterDriver, filterVehicle, services]
@@ -254,7 +361,9 @@ export function ServicesAdminPanel() {
     return {
       total: active.length,
       completados: active.filter((service) => service.estado === "COMPLETADO").length,
-      sinAsignar: active.filter((service) => !service.conductor_id || !service.vehiculo_id).length,
+      sinAsignar: active.filter((service) =>
+        service.tercerizado ? !service.tercero_nombre : !service.conductor_id || !service.vehiculo_id
+      ).length,
       hoy: active.filter((service) => service.fecha === today).length
     };
   }, [services, today]);
@@ -357,10 +466,20 @@ export function ServicesAdminPanel() {
       costo_peajes: parseMoney(draft.costo_peajes),
       otros_costos: parseMoney(draft.otros_costos),
       estado_pago: draft.estado_pago,
+      pago_tercero: draft.tercerizado ? parseMoney(draft.pago_tercero) : 0,
+      estado_pago_tercero: draft.tercerizado ? draft.estado_pago_tercero : "NO_APLICA",
       updated_at: new Date().toISOString()
     };
+    if (draft.tercerizado) {
+      // En un servicio tercerizado la empresa no asume conductor, peajes ni otros costos.
+      financeRow.costo_conductor = 0;
+      financeRow.peajes_cantidad = 0;
+      financeRow.costo_peajes = 0;
+      financeRow.otros_costos = 0;
+    }
     const hasFinance =
       finances[saved.id] ||
+      financeRow.pago_tercero ||
       financeRow.valor_servicio ||
       financeRow.costo_conductor ||
       financeRow.costo_peajes ||
@@ -428,7 +547,9 @@ export function ServicesAdminPanel() {
             costo_conductor: finance.costo_conductor,
             costo_peajes: finance.costo_peajes,
             peajes_cantidad: finance.peajes_cantidad,
-            otros_costos: finance.otros_costos
+            otros_costos: finance.otros_costos,
+            pago_tercero: finance.pago_tercero,
+            estado_pago_tercero: finance.pago_tercero ? "PENDIENTE" : finance.estado_pago_tercero
           });
         }
       }
@@ -440,6 +561,11 @@ export function ServicesAdminPanel() {
   };
 
   const summary = useMemo(() => summarizeByDriver(services), [services]);
+  const knownThirdParties = useMemo(
+    () =>
+      [...new Set([...thirdPartyHistory, ...services.map((service) => service.tercero_nombre ?? "")].map((name) => name.trim()).filter(Boolean))].sort(),
+    [services, thirdPartyHistory]
+  );
   const vehicleUsage = useMemo(() => {
     const map = new Map<string, number>();
     services
@@ -490,7 +616,21 @@ export function ServicesAdminPanel() {
               {syncState.tone === "warn" && syncState.text.includes("enlazado") ? "Como enlazarlo" : "Sincronizar ahora"}
             </button>
           ) : null}
+          {syncState.errors.length ? (
+            <button className="link-button link-button--danger" onClick={() => setShowSyncErrors(!showSyncErrors)} type="button">
+              {showSyncErrors ? "Ocultar errores" : `Ver ${syncState.errors.length === 1 ? "el error" : `los ${syncState.errors.length} errores`}`}
+            </button>
+          ) : null}
         </div>
+      ) : null}
+      {showSyncErrors && syncState.errors.length ? (
+        <SyncErrorList
+          errors={syncState.errors}
+          onGoTo={(fecha) => {
+            setWeekStart(weekStartOf(fecha));
+            setTab("agenda");
+          }}
+        />
       ) : null}
 
       <div className="tabs" role="tablist">
@@ -524,6 +664,7 @@ export function ServicesAdminPanel() {
               <select className="select-field" onChange={(event) => setFilterDriver(event.target.value)} value={filterDriver}>
                 <option value="">Todos los conductores</option>
                 <option value="NONE">Sin conductor asignado</option>
+                <option value="TERCERO">Solo tercerizados</option>
                 {drivers.map((driver) => (
                   <option key={driver.id} value={driver.id}>
                     {driver.nombre_completo}
@@ -565,10 +706,10 @@ export function ServicesAdminPanel() {
                     <span className="day-number">{label.numero}</span>
                   </div>
                   {dayServices.map((service) => {
-                    const unassigned = !service.conductor_id || !service.vehiculo_id;
+                    const unassigned = service.tercerizado ? !service.tercero_nombre : !service.conductor_id || !service.vehiculo_id;
                     return (
                       <button
-                        className={`service-card service-card--${service.estado}${unassigned && service.estado === "PROGRAMADO" ? " service-card--unassigned" : ""}`}
+                        className={`service-card service-card--${service.estado}${service.tercerizado ? " service-card--outsourced" : ""}${unassigned && service.estado === "PROGRAMADO" ? " service-card--unassigned" : ""}`}
                         key={service.id}
                         onClick={() => setDraft(draftFromService(service, finances[service.id]))}
                         type="button"
@@ -578,14 +719,32 @@ export function ServicesAdminPanel() {
                           {service.hora_fin ? ` - ${hhmm(service.hora_fin)}` : ""}
                         </span>
                         <strong>{service.titulo}</strong>
-                        <span className="muted">{driverName(service.conductor_id)}</span>
-                        <span className="muted">
-                          {vehiclePlate(service.vehiculo_id)}
-                          {service.ruta_id ? " · Ruta" : ""}
-                          {service.origen_registro === "GOOGLE_CALENDAR" ? " · Calendar" : ""}
-                        </span>
+                        {service.tercerizado ? (
+                          <>
+                            <span className="outsourced-tag">Tercerizado</span>
+                            <span className="muted">{service.tercero_nombre || "Sin proveedor"}</span>
+                            <span className="muted">
+                              {service.tercero_placa || "Sin placa"}
+                              {service.origen_registro === "GOOGLE_CALENDAR" ? " · Calendar" : ""}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="muted">{driverName(service.conductor_id)}</span>
+                            <span className="muted">
+                              {vehiclePlate(service.vehiculo_id)}
+                              {service.ruta_id ? " · Ruta" : ""}
+                              {service.origen_registro === "GOOGLE_CALENDAR" ? " · Calendar" : ""}
+                            </span>
+                          </>
+                        )}
                         {finances[service.id]?.valor_servicio ? (
-                          <span className="service-card__money">{formatCOP(finances[service.id].valor_servicio)}</span>
+                          <span className="service-card__money">
+                            {formatCOP(finances[service.id].valor_servicio)}
+                            {service.tercerizado && finances[service.id].pago_tercero ? (
+                              <small> · gana {formatCOP(finances[service.id].valor_servicio - finances[service.id].pago_tercero)}</small>
+                            ) : null}
+                          </span>
                         ) : null}
                       </button>
                     );
@@ -629,9 +788,9 @@ export function ServicesAdminPanel() {
                   summary
                     .sort((a, b) => b.asignados - a.asignados)
                     .map((row) => (
-                      <tr key={row.conductorId ?? "none"}>
+                      <tr key={row.conductorId ?? (row.tercerizado ? "terceros" : "none")}>
                         <td>
-                          <strong>{row.conductorId ? driverName(row.conductorId) : "Sin asignar"}</strong>
+                          <strong>{row.conductorId ? driverName(row.conductorId) : row.tercerizado ? "Tercerizados" : "Sin asignar"}</strong>
                           {row.cancelados ? <div className="muted">{row.cancelados} cancelado(s)</div> : null}
                         </td>
                         <td>{row.asignados}</td>
@@ -725,6 +884,55 @@ export function ServicesAdminPanel() {
                 <span>Nombre del servicio</span>
                 <input onChange={(event) => setDraft({ ...draft, titulo: event.target.value })} placeholder="Ej: Ruta personal planta - turno A" value={draft.titulo} />
               </label>
+              <div className="field span-all">
+                <span>Quien presta el servicio</span>
+                <div className="segmented-control" role="radiogroup">
+                  <button
+                    aria-checked={!draft.tercerizado}
+                    className={!draft.tercerizado ? "segment is-active" : "segment"}
+                    onClick={() => setDraft({ ...draft, tercerizado: false })}
+                    role="radio"
+                    type="button"
+                  >
+                    Flota propia
+                  </button>
+                  <button
+                    aria-checked={draft.tercerizado}
+                    className={draft.tercerizado ? "segment is-active" : "segment"}
+                    onClick={() => setDraft({ ...draft, tercerizado: true, conductor_id: "", vehiculo_id: "", ruta_id: "" })}
+                    role="radio"
+                    type="button"
+                  >
+                    Tercerizado (vehiculo subcontratado)
+                  </button>
+                </div>
+              </div>
+              {draft.tercerizado ? (
+                <>
+                  <label className="field span-2">
+                    <span>Empresa o propietario subcontratado</span>
+                    <input list="terceros-lista" onChange={(event) => setDraft({ ...draft, tercero_nombre: event.target.value })} placeholder="Ej: Transportes del Caribe" value={draft.tercero_nombre} />
+                    <datalist id="terceros-lista">
+                      {knownThirdParties.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                  </label>
+                  <label className="field">
+                    <span>Placa del vehiculo</span>
+                    <input onChange={(event) => setDraft({ ...draft, tercero_placa: event.target.value.toUpperCase() })} value={draft.tercero_placa} />
+                  </label>
+                  <label className="field span-2">
+                    <span>Conductor del tercero</span>
+                    <input onChange={(event) => setDraft({ ...draft, tercero_conductor: event.target.value })} value={draft.tercero_conductor} />
+                  </label>
+                  <label className="field">
+                    <span>Telefono</span>
+                    <input inputMode="tel" onChange={(event) => setDraft({ ...draft, tercero_telefono: event.target.value })} value={draft.tercero_telefono} />
+                  </label>
+                </>
+              ) : null}
+              {!draft.tercerizado ? (
               <label className="field span-all">
                 <span>Ruta predefinida (opcional)</span>
                 <select className="select-field" onChange={(event) => applyRoute(event.target.value)} value={draft.ruta_id}>
@@ -737,6 +945,9 @@ export function ServicesAdminPanel() {
                 </select>
                 <span className="field-hint">Al elegir ruta se calculan las horas con el tiempo estimado del recorrido.</span>
               </label>
+              ) : null}
+              {!draft.tercerizado ? (
+              <>
               <label className="field">
                 <span>Conductor</span>
                 <select
@@ -773,6 +984,8 @@ export function ServicesAdminPanel() {
                   ))}
                 </select>
               </label>
+              </>
+              ) : null}
               <label className="field">
                 <span>Pasajeros</span>
                 <input inputMode="numeric" onChange={(event) => setDraft({ ...draft, pasajeros: event.target.value.replace(/\D/g, "") })} value={draft.pasajeros} />
@@ -816,6 +1029,36 @@ export function ServicesAdminPanel() {
               </label>
             </div>
 
+            {draft.tercerizado ? (
+            <div className="finance-box">
+              <div className="section-title-row">
+                <div>
+                  <p className="eyebrow">Valor y utilidad (solo administradores)</p>
+                  <strong>Utilidad: {formatCOP(parseMoney(draft.valor) - parseMoney(draft.pago_tercero))}</strong>
+                </div>
+              </div>
+              <div className="form-grid">
+                <MoneyField label="Cobrado al cliente" onChange={(value) => setDraft({ ...draft, valor: value })} value={draft.valor} />
+                <MoneyField label="Pago al tercero" onChange={(value) => setDraft({ ...draft, pago_tercero: value })} value={draft.pago_tercero} />
+                <label className="field">
+                  <span>Cobro al cliente</span>
+                  <select className="select-field" onChange={(event) => setDraft({ ...draft, estado_pago: event.target.value as PaymentStatus })} value={draft.estado_pago}>
+                    <option value="PENDIENTE">Por cobrar</option>
+                    <option value="PAGADO">Cobrado</option>
+                    <option value="NO_APLICA">No aplica</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Pago al tercero</span>
+                  <select className="select-field" onChange={(event) => setDraft({ ...draft, estado_pago_tercero: event.target.value as PaymentStatus })} value={draft.estado_pago_tercero}>
+                    <option value="PENDIENTE">Por pagar</option>
+                    <option value="PAGADO">Pagado</option>
+                  </select>
+                </label>
+              </div>
+              <p className="field-hint">En un servicio tercerizado no se registran combustible, viaticos ni peajes: los asume el tercero.</p>
+            </div>
+            ) : (
             <div className="finance-box">
               <div className="section-title-row">
                 <div>
@@ -845,6 +1088,7 @@ export function ServicesAdminPanel() {
               </div>
               <p className="field-hint">El combustible se registra aparte en Costos y gastos (por tanqueo y vehiculo).</p>
             </div>
+            )}
 
             {conflicts.length ? (
               <div className="conflict-box">
@@ -895,6 +1139,101 @@ export function MoneyField({ label, value, onChange }: { label: string; value: s
   );
 }
 
+type DiagnosticRow = {
+  titulo: string;
+  hora: string;
+  enCalendar: boolean;
+  canceladoEnCalendar: boolean;
+  estadoAgenda: "EN_AGENDA" | "NO_ESTA" | "SOLO_EN_AGENDA";
+  servicioEstado: string | null;
+  conductor: string | null;
+  placa: string | null;
+  nota: string;
+};
+
+function DayDiagnostic() {
+  const [fecha, setFecha] = useState(todayBogota());
+  const [rows, setRows] = useState<DiagnosticRow[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const run = async () => {
+    setLoading(true);
+    setError("");
+    const { data } = await authedFetch<{ ok?: boolean; mensaje?: string; filas?: DiagnosticRow[] }>("/api/calendar-sync", {
+      method: "POST",
+      body: JSON.stringify({ accion: "diagnostico", fecha })
+    });
+    setLoading(false);
+    if (!data.ok) {
+      setError(data.mensaje ?? "No fue posible revisar el dia.");
+      setRows(null);
+      return;
+    }
+    setRows(data.filas ?? []);
+  };
+
+  const label: Record<DiagnosticRow["estadoAgenda"], [string, string]> = {
+    EN_AGENDA: ["En la agenda", "status-pill--ok"],
+    NO_ESTA: ["Falta en la agenda", "status-pill--danger"],
+    SOLO_EN_AGENDA: ["Solo en la agenda", "status-pill--info"]
+  };
+
+  return (
+    <article className="table-card stack-md" style={{ gridColumn: "1 / -1" }}>
+      <div className="section-title-row">
+        <div>
+          <p className="eyebrow">Diagnostico</p>
+          <h2>Comparar un dia: Google Calendar vs agenda</h2>
+          <p className="muted">Muestra cada evento de Google ese dia y si esta en la agenda, para encontrar cual falta y por que.</p>
+        </div>
+        <div className="action-row">
+          <input className="input" onChange={(event) => setFecha(event.target.value)} style={{ width: 170 }} type="date" value={fecha} />
+          <button className="primary-button small-button" disabled={loading} onClick={() => void run()} type="button">
+            {loading ? "Revisando..." : "Revisar dia"}
+          </button>
+        </div>
+      </div>
+      {error ? <p className="admin-alert admin-alert--danger">{error}</p> : null}
+      {rows ? (
+        rows.length === 0 ? (
+          <p className="muted">Ni Google Calendar ni la agenda tienen servicios ese dia.</p>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="summary-table">
+              <thead>
+                <tr>
+                  <th>Hora</th>
+                  <th>Evento / servicio</th>
+                  <th>Resultado</th>
+                  <th>Conductor / placa</th>
+                  <th>Observacion</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={`${row.titulo}-${index}`}>
+                    <td>{row.hora}</td>
+                    <td>
+                      <strong>{row.titulo}</strong>
+                      {row.servicioEstado ? <div className="muted">{SERVICE_STATUS_LABEL[row.servicioEstado as ServiceStatus] ?? row.servicioEstado}</div> : null}
+                    </td>
+                    <td>
+                      <span className={`status-pill ${label[row.estadoAgenda][1]}`}>{label[row.estadoAgenda][0]}</span>
+                    </td>
+                    <td>{[row.conductor, row.placa].filter(Boolean).join(" · ") || "-"}</td>
+                    <td style={{ whiteSpace: "normal", minWidth: 220 }}>{row.nota || "Correcto"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+    </article>
+  );
+}
+
 function CalendarSyncCard({
   syncState,
   onSync
@@ -903,7 +1242,7 @@ function CalendarSyncCard({
   onSync: () => void;
 }) {
   const [history, setHistory] = useState<
-    Array<{ id: string; iniciado_at: string; origen: string; ok: boolean; creados: number; actualizados: number; cancelados: number; mensaje: string | null; errores: string[] }>
+    Array<{ id: string; iniciado_at: string; origen: string; ok: boolean; creados: number; actualizados: number; cancelados: number; mensaje: string | null; errores: unknown[] }>
   >([]);
 
   useEffect(() => {
@@ -935,7 +1274,8 @@ function CalendarSyncCard({
         </p>
         <p className="muted">
           Escribe en la descripcion del evento <strong>Valor: 470.000</strong>, <strong>Conductor: Nombre</strong>,{" "}
-          <strong>Placa: ABC123</strong> o <strong>Pasajeros: 12</strong> y se llenan solos al crear el servicio.
+          <strong>Placa: ABC123</strong> o <strong>Pasajeros: 12</strong> (una por linea) y se llenan solos al crear el servicio. Para un
+          vehiculo subcontratado escribe <strong>Tercero: Nombre de la empresa</strong> y <strong>Pago tercero: 700.000</strong>.
         </p>
         <div className="action-row">
           <button className="primary-button" disabled={syncState.running || !linked} onClick={onSync} type="button">
@@ -964,7 +1304,12 @@ function CalendarSyncCard({
                 {new Date(row.iniciado_at).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" })}
               </strong>
               <p className="muted">{row.mensaje ?? "En proceso"}</p>
-              {row.errores?.length ? <p className="muted">{row.errores.slice(0, 2).join(" | ")}</p> : null}
+              {row.errores?.length ? (
+                <details className="sync-details">
+                  <summary>{row.errores.length} evento(s) con error</summary>
+                  <SyncErrorList errors={normalizeSyncErrors(row.errores)} />
+                </details>
+              ) : null}
             </div>
             <span className={`status-pill ${row.ok ? "status-pill--ok" : "status-pill--danger"}`}>
               {row.origen === "CRON" ? "Programada" : row.origen === "AUTOMATICA" ? "Automatica" : "Manual"}
@@ -972,6 +1317,7 @@ function CalendarSyncCard({
           </div>
         ))}
       </article>
+      {linked ? <DayDiagnostic /> : null}
     </div>
   );
 }

@@ -100,8 +100,20 @@ export function FinanceAdminPanel() {
   const [drivers, setDrivers] = useState<Array<{ id: string; nombre_completo: string }>>([]);
   const [vehicles, setVehicles] = useState<Array<{ id: string; placa: string }>>([]);
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [typeFilter, setTypeFilter] = useState<"" | "PROPIO" | "TERCERIZADO">("");
   const [editingService, setEditingService] = useState<ServiceRecord | null>(null);
-  const [serviceDraft, setServiceDraft] = useState({ valor: "", costo_conductor: "", peajes_cantidad: "", costo_peajes: "", otros_costos: "", estado_pago: "PENDIENTE" as PaymentStatus, factura_numero: "", notas: "" });
+  const [serviceDraft, setServiceDraft] = useState({
+    valor: "",
+    costo_conductor: "",
+    peajes_cantidad: "",
+    costo_peajes: "",
+    otros_costos: "",
+    estado_pago: "PENDIENTE" as PaymentStatus,
+    factura_numero: "",
+    notas: "",
+    pago_tercero: "",
+    estado_pago_tercero: "PENDIENTE" as PaymentStatus
+  });
   const [expenseDraft, setExpenseDraft] = useState<ExpenseDraft | null>(null);
   const [importData, setImportData] = useState<{ services: ImportedService[]; expenses: ImportedExpense[]; warnings: string[]; fileName: string } | null>(null);
   const [importDate, setImportDate] = useState(today);
@@ -144,8 +156,14 @@ export function FinanceAdminPanel() {
   const driverName = useCallback((id: string | null) => drivers.find((row) => row.id === id)?.nombre_completo ?? "", [drivers]);
 
   const activeServices = useMemo(
-    () => services.filter((row) => row.estado !== "CANCELADO" && (!vehicleFilter || row.vehiculo_id === vehicleFilter)),
-    [services, vehicleFilter]
+    () =>
+      services.filter(
+        (row) =>
+          row.estado !== "CANCELADO" &&
+          (!vehicleFilter || row.vehiculo_id === vehicleFilter) &&
+          (!typeFilter || (typeFilter === "TERCERIZADO" ? row.tercerizado : !row.tercerizado))
+      ),
+    [services, typeFilter, vehicleFilter]
   );
   const filteredExpenses = useMemo(() => expenses.filter((row) => !vehicleFilter || row.vehiculo_id === vehicleFilter), [expenses, vehicleFilter]);
   const filteredMaintenances = useMemo(
@@ -158,28 +176,53 @@ export function FinanceAdminPanel() {
     const conductores = activeServices.reduce((sum, row) => sum + (finances[row.id]?.costo_conductor ?? 0), 0);
     const peajes = activeServices.reduce((sum, row) => sum + (finances[row.id]?.costo_peajes ?? 0), 0);
     const otrosServicio = activeServices.reduce((sum, row) => sum + (finances[row.id]?.otros_costos ?? 0), 0);
-    const gastos = filteredExpenses.reduce((sum, row) => sum + row.valor, 0);
-    const mantenimiento = filteredMaintenances.reduce((sum, row) => sum + (row.costo ?? 0), 0);
+    const pagoTerceros = activeServices.reduce((sum, row) => sum + (finances[row.id]?.pago_tercero ?? 0), 0);
+    const tercerizados = activeServices.filter((row) => row.tercerizado);
+    const ingresosTerceros = tercerizados.reduce((sum, row) => sum + (finances[row.id]?.valor_servicio ?? 0), 0);
+    const porPagarTerceros = tercerizados
+      .filter((row) => (finances[row.id]?.estado_pago_tercero ?? "PENDIENTE") === "PENDIENTE")
+      .reduce((sum, row) => sum + (finances[row.id]?.pago_tercero ?? 0), 0);
+    // Los gastos de operacion y mantenimientos son de la flota propia: no aplican si se filtra solo tercerizados.
+    const ownCostsApply = typeFilter !== "TERCERIZADO";
+    const gastos = ownCostsApply ? filteredExpenses.reduce((sum, row) => sum + row.valor, 0) : 0;
+    const mantenimiento = ownCostsApply ? filteredMaintenances.reduce((sum, row) => sum + (row.costo ?? 0), 0) : 0;
     const porCobrar = activeServices
       .filter((row) => (finances[row.id]?.estado_pago ?? "PENDIENTE") === "PENDIENTE")
       .reduce((sum, row) => sum + (finances[row.id]?.valor_servicio ?? 0), 0);
     const sinValor = activeServices.filter((row) => !finances[row.id]?.valor_servicio).length;
-    const costosTotales = conductores + peajes + otrosServicio + gastos + mantenimiento;
-    return { ingresos, conductores, peajes, otrosServicio, gastos, mantenimiento, porCobrar, sinValor, costosTotales, utilidad: ingresos - costosTotales };
-  }, [activeServices, filteredExpenses, filteredMaintenances, finances]);
+    const costosTotales = conductores + peajes + otrosServicio + pagoTerceros + gastos + mantenimiento;
+    return {
+      ingresos,
+      conductores,
+      peajes,
+      otrosServicio,
+      pagoTerceros,
+      tercerizadosCount: tercerizados.length,
+      ingresosTerceros,
+      utilidadTerceros: ingresosTerceros - pagoTerceros,
+      porPagarTerceros,
+      gastos,
+      mantenimiento,
+      porCobrar,
+      sinValor,
+      costosTotales,
+      utilidad: ingresos - costosTotales
+    };
+  }, [activeServices, filteredExpenses, filteredMaintenances, finances, typeFilter]);
 
   const byCategory = useMemo(() => {
     const map = new Map<string, number>();
     map.set("Conductores (servicios)", totals.conductores);
     map.set("Peajes (servicios)", totals.peajes);
     if (totals.otrosServicio) map.set("Otros costos de servicios", totals.otrosServicio);
-    filteredExpenses.forEach((row) => {
+    if (totals.pagoTerceros) map.set("Pago a terceros (tercerizados)", totals.pagoTerceros);
+    if (typeFilter !== "TERCERIZADO") filteredExpenses.forEach((row) => {
       const label = EXPENSE_CATEGORIES[row.categoria] ?? row.categoria;
       map.set(label, (map.get(label) ?? 0) + row.valor);
     });
     if (totals.mantenimiento) map.set("Mantenimiento (hoja de vida)", (map.get("Mantenimiento (hoja de vida)") ?? 0) + totals.mantenimiento);
     return [...map.entries()].filter(([, value]) => value > 0).sort((a, b) => b[1] - a[1]);
-  }, [filteredExpenses, totals]);
+  }, [filteredExpenses, totals, typeFilter]);
 
   const byVehicle = useMemo(() => {
     const rows = new Map<string, { placa: string; servicios: number; ingresos: number; directos: number; combustible: number; mantenimiento: number; otros: number }>();
@@ -188,25 +231,30 @@ export function FinanceAdminPanel() {
       if (!rows.has(key)) rows.set(key, { placa: id ? plate(id) || "?" : "Sin vehiculo", servicios: 0, ingresos: 0, directos: 0, combustible: 0, mantenimiento: 0, otros: 0 });
       return rows.get(key)!;
     };
+    const getThird = (name: string | null) => {
+      const key = `TERCERO:${name ?? ""}`;
+      if (!rows.has(key)) rows.set(key, { placa: `Tercerizado · ${name || "sin proveedor"}`, servicios: 0, ingresos: 0, directos: 0, combustible: 0, mantenimiento: 0, otros: 0 });
+      return rows.get(key)!;
+    };
     activeServices.forEach((row) => {
-      const entry = get(row.vehiculo_id);
+      const entry = row.tercerizado ? getThird(row.tercero_nombre) : get(row.vehiculo_id);
       entry.servicios += 1;
       entry.ingresos += finances[row.id]?.valor_servicio ?? 0;
       entry.directos += directCosts(finances[row.id]);
     });
-    filteredExpenses.forEach((row) => {
+    if (typeFilter !== "TERCERIZADO") filteredExpenses.forEach((row) => {
       const entry = get(row.vehiculo_id);
       if (row.categoria === "COMBUSTIBLE") entry.combustible += row.valor;
       else if (row.categoria === "MANTENIMIENTO") entry.mantenimiento += row.valor;
       else entry.otros += row.valor;
     });
-    filteredMaintenances.forEach((row) => {
+    if (typeFilter !== "TERCERIZADO") filteredMaintenances.forEach((row) => {
       get(row.vehiculo_id).mantenimiento += row.costo ?? 0;
     });
     return [...rows.values()]
       .map((row) => ({ ...row, utilidad: row.ingresos - row.directos - row.combustible - row.mantenimiento - row.otros }))
       .sort((a, b) => b.ingresos - a.ingresos);
-  }, [activeServices, filteredExpenses, filteredMaintenances, finances, plate]);
+  }, [activeServices, filteredExpenses, filteredMaintenances, finances, plate, typeFilter]);
 
   const openService = (service: ServiceRecord) => {
     const finance = finances[service.id];
@@ -219,7 +267,9 @@ export function FinanceAdminPanel() {
       otros_costos: moneyInput(finance?.otros_costos ?? 0),
       estado_pago: finance?.estado_pago ?? "PENDIENTE",
       factura_numero: finance?.factura_numero ?? "",
-      notas: finance?.notas ?? ""
+      notas: finance?.notas ?? "",
+      pago_tercero: moneyInput(finance?.pago_tercero ?? 0),
+      estado_pago_tercero: finance?.estado_pago_tercero ?? "PENDIENTE"
     });
   };
 
@@ -237,8 +287,20 @@ export function FinanceAdminPanel() {
       fecha_pago: serviceDraft.estado_pago === "PAGADO" ? finances[editingService.id]?.fecha_pago ?? today : null,
       factura_numero: serviceDraft.factura_numero.trim() || null,
       notas: serviceDraft.notas.trim() || null,
+      pago_tercero: editingService.tercerizado ? parseMoney(serviceDraft.pago_tercero) : 0,
+      estado_pago_tercero: editingService.tercerizado ? serviceDraft.estado_pago_tercero : "NO_APLICA",
+      fecha_pago_tercero:
+        editingService.tercerizado && serviceDraft.estado_pago_tercero === "PAGADO"
+          ? finances[editingService.id]?.fecha_pago_tercero ?? today
+          : null,
       updated_at: new Date().toISOString()
     };
+    if (editingService.tercerizado) {
+      row.costo_conductor = 0;
+      row.peajes_cantidad = 0;
+      row.costo_peajes = 0;
+      row.otros_costos = 0;
+    }
     const { data, error } = await supabase.from("servicio_finanzas").upsert(row).select(FINANCE_COLUMNS).single();
     setBusy(false);
     if (error || !data) {
@@ -381,12 +443,18 @@ export function FinanceAdminPanel() {
       ["Costo conductores + aux. transporte", totals.conductores],
       ["Peajes de servicios", totals.peajes],
       ["Otros costos de servicios", totals.otrosServicio],
+      ["Pago a terceros (servicios tercerizados)", totals.pagoTerceros],
       ["Gastos de operacion", totals.gastos],
       ["Mantenimientos (hoja de vida)", totals.mantenimiento],
       ["Total costos y gastos", totals.costosTotales],
       ["Utilidad", totals.utilidad],
       ["Margen %", totals.ingresos ? Math.round((totals.utilidad / totals.ingresos) * 1000) / 10 : 0],
       ["Por cobrar", totals.porCobrar],
+      ["Por pagar a terceros", totals.porPagarTerceros],
+      [],
+      ["Servicios tercerizados", totals.tercerizadosCount],
+      ["Cobrado en tercerizados", totals.ingresosTerceros],
+      ["Utilidad en tercerizados", totals.utilidadTerceros],
       [],
       ["Gasto por categoria", "Valor"],
       ...byCategory.map(([label, value]) => [label, value])
@@ -403,16 +471,20 @@ export function FinanceAdminPanel() {
         Servicio: row.titulo,
         Cliente: row.cliente ?? "",
         Contrato: row.contrato_referencia ?? "",
-        Conductor: driverName(row.conductor_id),
-        Placa: plate(row.vehiculo_id),
+        Tipo: row.tercerizado ? "Tercerizado" : "Propio",
+        Conductor: row.tercerizado ? row.tercero_conductor ?? "" : driverName(row.conductor_id),
+        Placa: row.tercerizado ? row.tercero_placa ?? "" : plate(row.vehiculo_id),
+        "Empresa tercera": row.tercerizado ? row.tercero_nombre ?? "" : "",
         Estado: SERVICE_STATUS_LABEL[row.estado],
         Valor: finance?.valor_servicio ?? 0,
         "Conductor + aux. transporte": finance?.costo_conductor ?? 0,
         "Cant. peajes": finance?.peajes_cantidad ?? 0,
         Peajes: finance?.costo_peajes ?? 0,
         "Otros costos": finance?.otros_costos ?? 0,
+        "Pago a tercero": finance?.pago_tercero ?? 0,
         Margen: (finance?.valor_servicio ?? 0) - directCosts(finance),
         "Estado de pago": finance?.estado_pago ?? "PENDIENTE",
+        "Pago al tercero": row.tercerizado ? finance?.estado_pago_tercero ?? "PENDIENTE" : "",
         Factura: finance?.factura_numero ?? "",
         Notas: finance?.notas ?? ""
       };
@@ -461,8 +533,28 @@ export function FinanceAdminPanel() {
       "Por vehiculo"
     );
 
+    const byProvider = new Map<string, { Proveedor: string; Servicios: number; Cobrado: number; "Pagado al tercero": number; Utilidad: number; "Por pagar": number }>();
+    activeServices
+      .filter((row) => row.tercerizado)
+      .forEach((row) => {
+        const name = row.tercero_nombre || "Sin proveedor";
+        const finance = finances[row.id];
+        const entry = byProvider.get(name) ?? { Proveedor: name, Servicios: 0, Cobrado: 0, "Pagado al tercero": 0, Utilidad: 0, "Por pagar": 0 };
+        entry.Servicios += 1;
+        entry.Cobrado += finance?.valor_servicio ?? 0;
+        entry["Pagado al tercero"] += finance?.pago_tercero ?? 0;
+        entry.Utilidad += (finance?.valor_servicio ?? 0) - (finance?.pago_tercero ?? 0);
+        if ((finance?.estado_pago_tercero ?? "PENDIENTE") === "PENDIENTE") entry["Por pagar"] += finance?.pago_tercero ?? 0;
+        byProvider.set(name, entry);
+      });
+    XLSX.utils.book_append_sheet(
+      workbook,
+      XLSX.utils.json_to_sheet(byProvider.size ? [...byProvider.values()] : [{ Proveedor: "Sin servicios tercerizados en el periodo" }]),
+      "Tercerizados"
+    );
+
     const byDriver = new Map<string, { Conductor: string; Servicios: number; Ingresos: number; "Pago conductor": number }>();
-    activeServices.forEach((row) => {
+    activeServices.filter((row) => !row.tercerizado).forEach((row) => {
       const key = row.conductor_id ?? "SIN";
       const entry = byDriver.get(key) ?? { Conductor: driverName(row.conductor_id) || "Sin asignar", Servicios: 0, Ingresos: 0, "Pago conductor": 0 };
       entry.Servicios += 1;
@@ -536,6 +628,14 @@ export function FinanceAdminPanel() {
             ))}
           </select>
         </label>
+        <label className="field">
+          <span>Tipo</span>
+          <select className="select-field" onChange={(event) => setTypeFilter(event.target.value as typeof typeFilter)} value={typeFilter}>
+            <option value="">Propios y tercerizados</option>
+            <option value="PROPIO">Solo flota propia</option>
+            <option value="TERCERIZADO">Solo tercerizados</option>
+          </select>
+        </label>
         <span className="spacer" />
         <button className="accent-button primary-button" onClick={() => void exportExcel()} type="button">
           ⬇ Exportar Excel
@@ -599,6 +699,7 @@ export function FinanceAdminPanel() {
                 <tr><td>Conductores + aux. transporte</td><td className="num">− {formatCOP(totals.conductores)}</td></tr>
                 <tr><td>Peajes de servicios</td><td className="num">− {formatCOP(totals.peajes)}</td></tr>
                 <tr><td>Otros costos de servicios</td><td className="num">− {formatCOP(totals.otrosServicio)}</td></tr>
+                <tr><td>Pago a terceros (servicios tercerizados)</td><td className="num">− {formatCOP(totals.pagoTerceros)}</td></tr>
                 <tr><td>Gastos de operacion (combustible, lavado...)</td><td className="num">− {formatCOP(totals.gastos)}</td></tr>
                 <tr><td>Mantenimientos con costo</td><td className="num">− {formatCOP(totals.mantenimiento)}</td></tr>
               </tbody>
@@ -626,6 +727,20 @@ export function FinanceAdminPanel() {
                   <span className="num">{formatCOP(value)}</span>
                 </div>
               ))}
+            </div>
+          </article>
+          <article className="table-card stack-md outsourced-summary" style={{ gridColumn: "1 / -1" }}>
+            <div>
+              <p className="eyebrow">Servicios tercerizados</p>
+              <h2>Vehiculos subcontratados</h2>
+              <p className="muted">Se cobra al cliente y se paga al tercero; la empresa no asume combustible, viaticos ni peajes.</p>
+            </div>
+            <div className="metric-strip">
+              <div className="metric"><span>Servicios</span><strong>{totals.tercerizadosCount}</strong></div>
+              <div className="metric"><span>Cobrado</span><strong>{formatCOP(totals.ingresosTerceros)}</strong></div>
+              <div className="metric"><span>Pagado a terceros</span><strong>{formatCOP(totals.pagoTerceros)}</strong></div>
+              <div className="metric"><span>Utilidad</span><strong className={totals.utilidadTerceros < 0 ? "negative" : "positive"}>{formatCOP(totals.utilidadTerceros)}</strong></div>
+              <div className="metric"><span>Por pagar a terceros</span><strong>{formatCOP(totals.porPagarTerceros)}</strong></div>
             </div>
           </article>
           <article className="table-card stack-md" style={{ gridColumn: "1 / -1" }}>
@@ -746,13 +861,14 @@ export function FinanceAdminPanel() {
                 <tr>
                   <th>Fecha</th>
                   <th>Servicio</th>
-                  <th>Conductor</th>
+                  <th>Conductor / tercero</th>
                   <th>Placa</th>
                   <th>Estado</th>
                   <th className="num">Valor</th>
                   <th className="num">Conductor</th>
                   <th className="num">Peajes</th>
                   <th className="num">Otros</th>
+                  <th className="num">Pago tercero</th>
                   <th className="num">Margen</th>
                   <th>Pago</th>
                 </tr>
@@ -768,13 +884,36 @@ export function FinanceAdminPanel() {
                         <strong>{row.titulo}</strong>
                         {row.cliente ? <div className="muted">{row.cliente}</div> : null}
                       </td>
-                      <td>{driverName(row.conductor_id) || <span className="muted">-</span>}</td>
-                      <td>{plate(row.vehiculo_id) || <span className="muted">-</span>}</td>
+                      <td>
+                        {row.tercerizado ? (
+                          <>
+                            <span className="outsourced-tag">Tercerizado</span>
+                            <div>{row.tercero_nombre || "Sin proveedor"}</div>
+                          </>
+                        ) : (
+                          driverName(row.conductor_id) || <span className="muted">-</span>
+                        )}
+                      </td>
+                      <td>{(row.tercerizado ? row.tercero_placa : plate(row.vehiculo_id)) || <span className="muted">-</span>}</td>
                       <td><StatusPill value={row.estado} /></td>
                       <td className="num">{finance?.valor_servicio ? formatCOP(finance.valor_servicio) : <span className="status-pill status-pill--warn">Sin valor</span>}</td>
                       <td className="num">{finance?.costo_conductor ? formatCOP(finance.costo_conductor) : "-"}</td>
                       <td className="num">{finance?.costo_peajes ? formatCOP(finance.costo_peajes) : finance?.peajes_cantidad ? `${finance.peajes_cantidad} peajes` : "-"}</td>
                       <td className="num">{finance?.otros_costos ? formatCOP(finance.otros_costos) : "-"}</td>
+                      <td className="num">
+                        {row.tercerizado ? (
+                          <>
+                            {finance?.pago_tercero ? formatCOP(finance.pago_tercero) : <span className="status-pill status-pill--warn">Sin pago</span>}
+                            {finance?.pago_tercero ? (
+                              <div className={finance.estado_pago_tercero === "PAGADO" ? "positive" : "muted"} style={{ fontSize: "0.78rem" }}>
+                                {finance.estado_pago_tercero === "PAGADO" ? "Pagado" : "Por pagar"}
+                              </div>
+                            ) : null}
+                          </>
+                        ) : (
+                          "-"
+                        )}
+                      </td>
                       <td className={`num ${marginValue < 0 ? "negative" : "positive"}`}>{finance ? formatCOP(marginValue) : "-"}</td>
                       <td>
                         <span className={`status-pill ${finance?.estado_pago === "PAGADO" ? "status-pill--ok" : finance?.estado_pago === "NO_APLICA" ? "status-pill--muted" : "status-pill--warn"}`}>
@@ -786,7 +925,7 @@ export function FinanceAdminPanel() {
                 })}
                 {visibleServiceRows.length === 0 ? (
                   <tr>
-                    <td className="muted" colSpan={11}>No hay servicios en el periodo.</td>
+                    <td className="muted" colSpan={12}>No hay servicios en el periodo.</td>
                   </tr>
                 ) : null}
               </tbody>
@@ -797,7 +936,8 @@ export function FinanceAdminPanel() {
                   <td className="num">{formatCOP(totals.conductores)}</td>
                   <td className="num">{formatCOP(totals.peajes)}</td>
                   <td className="num">{formatCOP(totals.otrosServicio)}</td>
-                  <td className="num">{formatCOP(totals.ingresos - totals.conductores - totals.peajes - totals.otrosServicio)}</td>
+                  <td className="num">{formatCOP(totals.pagoTerceros)}</td>
+                  <td className="num">{formatCOP(totals.ingresos - totals.conductores - totals.peajes - totals.otrosServicio - totals.pagoTerceros)}</td>
                   <td />
                 </tr>
               </tfoot>
@@ -930,6 +1070,41 @@ export function FinanceAdminPanel() {
               </div>
               <button className="icon-button" onClick={() => setEditingService(null)} type="button">✕</button>
             </div>
+            {editingService.tercerizado ? (
+              <div className="finance-box">
+                <strong>
+                  Tercerizado con {editingService.tercero_nombre || "proveedor sin nombre"} · Utilidad:{" "}
+                  {formatCOP(parseMoney(serviceDraft.valor) - parseMoney(serviceDraft.pago_tercero))}
+                </strong>
+                <div className="form-grid">
+                  <MoneyField label="Cobrado al cliente" onChange={(value) => setServiceDraft({ ...serviceDraft, valor: value })} value={serviceDraft.valor} />
+                  <MoneyField label="Pago al tercero" onChange={(value) => setServiceDraft({ ...serviceDraft, pago_tercero: value })} value={serviceDraft.pago_tercero} />
+                  <label className="field">
+                    <span>Cobro al cliente</span>
+                    <select className="select-field" onChange={(event) => setServiceDraft({ ...serviceDraft, estado_pago: event.target.value as PaymentStatus })} value={serviceDraft.estado_pago}>
+                      <option value="PENDIENTE">Por cobrar</option>
+                      <option value="PAGADO">Cobrado</option>
+                      <option value="NO_APLICA">No aplica</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Pago al tercero</span>
+                    <select className="select-field" onChange={(event) => setServiceDraft({ ...serviceDraft, estado_pago_tercero: event.target.value as PaymentStatus })} value={serviceDraft.estado_pago_tercero}>
+                      <option value="PENDIENTE">Por pagar</option>
+                      <option value="PAGADO">Pagado</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Factura N.</span>
+                    <input onChange={(event) => setServiceDraft({ ...serviceDraft, factura_numero: event.target.value })} value={serviceDraft.factura_numero} />
+                  </label>
+                  <label className="field span-2">
+                    <span>Notas</span>
+                    <input onChange={(event) => setServiceDraft({ ...serviceDraft, notas: event.target.value })} value={serviceDraft.notas} />
+                  </label>
+                </div>
+              </div>
+            ) : (
             <div className="finance-box">
               <strong>
                 Margen:{" "}
@@ -964,6 +1139,7 @@ export function FinanceAdminPanel() {
                 </label>
               </div>
             </div>
+            )}
             <div className="action-row">
               <button className="primary-button" disabled={busy} onClick={() => void saveServiceFinance()} type="button">
                 {busy ? "Guardando..." : "Guardar"}

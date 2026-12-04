@@ -35,6 +35,18 @@ function unescapeText(value: string) {
     .trim();
 }
 
+/** Google Calendar guarda a veces la descripcion como HTML. */
+function stripHtml(value: string) {
+  return value
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function parseEvents(text: string): RawEvent[] {
   const events: RawEvent[] = [];
   let current: RawEvent | null = null;
@@ -249,7 +261,7 @@ export function parseCalendarFile(text: string, desde: string, hasta: string): C
         uid,
         importKey: `${uid}|${local.fecha}`,
         titulo: unescapeText(event.props.SUMMARY?.value ?? "Servicio sin titulo"),
-        descripcion: unescapeText(event.props.DESCRIPTION?.value ?? ""),
+        descripcion: stripHtml(unescapeText(event.props.DESCRIPTION?.value ?? "")),
         ubicacion: unescapeText(event.props.LOCATION?.value ?? ""),
         fecha: local.fecha,
         horaInicio: start.allDay ? "06:00" : local.hora,

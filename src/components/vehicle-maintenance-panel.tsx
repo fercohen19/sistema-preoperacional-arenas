@@ -40,7 +40,11 @@ type MaintenanceRecord = {
   kilometraje_actual: number;
   proxima_fecha: string | null;
   proximo_kilometraje: number | null;
+  costo: number | null;
 };
+
+const MAINTENANCE_COLUMNS =
+  "id, vehiculo_id, fecha, tipo, asunto, descripcion, lugar, kilometraje_actual, proxima_fecha, proximo_kilometraje, costo";
 
 type MaintenanceDraft = {
   fecha: string;
@@ -96,6 +100,7 @@ export function VehicleMaintenancePanel({ role = "administrador" }: { role?: "ad
   const [isSavingMaintenance, setIsSavingMaintenance] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [message, setMessage] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
   const { user: currentUser, loading: isLoadingUser } = useCurrentAppUser();
 
   useEffect(() => {
@@ -164,7 +169,7 @@ export function VehicleMaintenancePanel({ role = "administrador" }: { role?: "ad
         vehicleQuery,
         supabase
           .from("mantenimientos_vehiculo")
-          .select("id, vehiculo_id, fecha, tipo, asunto, descripcion, lugar, kilometraje_actual, proxima_fecha, proximo_kilometraje")
+          .select(MAINTENANCE_COLUMNS)
           .order("fecha", { ascending: false })
           .order("created_at", { ascending: false })
       ]);
@@ -251,32 +256,85 @@ export function VehicleMaintenancePanel({ role = "administrador" }: { role?: "ad
 
     setIsSavingMaintenance(true);
     setMessage("");
-    const { data, error } = await supabase
-      .from("mantenimientos_vehiculo")
-      .insert({
-        vehiculo_id: selectedVehicle.id,
-        fecha: draft.fecha,
-        tipo: draft.tipo,
-        asunto: draft.asunto.trim(),
-        descripcion: draft.descripcion.trim(),
-        lugar: draft.lugar.trim() || null,
-        kilometraje_actual: kilometrajeActual,
-        proxima_fecha: draft.proximaFecha || null,
-        proximo_kilometraje: proximoKilometraje,
-        ...(draft.costo.replace(/\D/g, "") ? { costo: Number(draft.costo.replace(/\D/g, "")) } : {})
-      })
-      .select("id, vehiculo_id, fecha, tipo, asunto, descripcion, lugar, kilometraje_actual, proxima_fecha, proximo_kilometraje")
-      .single();
+    const costDigits = draft.costo.replace(/\D/g, "");
+    const row = {
+      fecha: draft.fecha,
+      tipo: draft.tipo,
+      asunto: draft.asunto.trim(),
+      descripcion: draft.descripcion.trim(),
+      lugar: draft.lugar.trim() || null,
+      kilometraje_actual: kilometrajeActual,
+      proxima_fecha: draft.proximaFecha || null,
+      proximo_kilometraje: proximoKilometraje,
+      costo: costDigits ? Number(costDigits) : null
+    };
+    const { data, error } = editingId
+      ? await supabase
+          .from("mantenimientos_vehiculo")
+          .update({ ...row, updated_at: new Date().toISOString() })
+          .eq("id", editingId)
+          .select(MAINTENANCE_COLUMNS)
+          .single()
+      : await supabase
+          .from("mantenimientos_vehiculo")
+          .insert({ ...row, vehiculo_id: selectedVehicle.id })
+          .select(MAINTENANCE_COLUMNS)
+          .single();
 
     setIsSavingMaintenance(false);
     if (error || !data) {
-      setMessage(error?.message ?? "No fue posible guardar el mantenimiento.");
+      const errorText = error ? String(error.message) : "";
+      setMessage(
+        editingId && /row-level|0 rows|PGRST116|multiple \(or no\) rows/i.test(errorText)
+          ? "No tienes permiso para corregir este mantenimiento. Pide a un administrador que lo edite."
+          : errorText || "No fue posible guardar el mantenimiento."
+      );
       return;
     }
 
-    setRecords((current) => [data as MaintenanceRecord, ...current]);
+    const saved = data as MaintenanceRecord;
+    setRecords((current) =>
+      editingId ? current.map((record) => (record.id === saved.id ? saved : record)) : [saved, ...current]
+    );
     setDraft(defaultDraft());
-    setMessage("Mantenimiento registrado correctamente.");
+    setMessage(editingId ? "Mantenimiento corregido." : "Mantenimiento registrado correctamente.");
+    setEditingId(null);
+  };
+
+  const startEdit = (record: MaintenanceRecord) => {
+    setEditingId(record.id);
+    setDraft({
+      ...defaultDraft(),
+      fecha: record.fecha.slice(0, 10),
+      tipo: record.tipo,
+      asunto: record.asunto,
+      descripcion: record.descripcion,
+      lugar: record.lugar ?? "",
+      kilometrajeActual: String(record.kilometraje_actual ?? ""),
+      proximaFecha: record.proxima_fecha?.slice(0, 10) ?? "",
+      proximoKilometraje: record.proximo_kilometraje ? String(record.proximo_kilometraje) : "",
+      costo: record.costo ? new Intl.NumberFormat("es-CO").format(Number(record.costo)) : ""
+    });
+    setMessage("");
+    document.getElementById("maintenance-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setDraft(defaultDraft());
+  };
+
+  const deleteMaintenance = async (record: MaintenanceRecord) => {
+    if (!supabase) return;
+    if (!window.confirm(`Eliminar el mantenimiento "${record.asunto}" del ${formatDate(record.fecha)}? Esta accion no se puede deshacer.`)) return;
+    const { error } = await supabase.from("mantenimientos_vehiculo").delete().eq("id", record.id);
+    if (error) {
+      setMessage(error.message);
+      return;
+    }
+    setRecords((current) => current.filter((item) => item.id !== record.id));
+    if (editingId === record.id) cancelEdit();
+    setMessage("Mantenimiento eliminado.");
   };
 
   const exportHistoryPdf = async () => {
@@ -364,8 +422,8 @@ export function VehicleMaintenancePanel({ role = "administrador" }: { role?: "ad
           </div>
         </section> : null}
 
-        <section className="content-card stack-md">
-          <div className="section-title-row"><div><p className="eyebrow">Nuevo registro</p><h2>Registrar mantenimiento</h2></div></div>
+        <section className={editingId ? "content-card stack-md maintenance-editing" : "content-card stack-md"} id="maintenance-form">
+          <div className="section-title-row"><div><p className="eyebrow">{editingId ? "Correccion" : "Nuevo registro"}</p><h2>{editingId ? "Editar mantenimiento" : "Registrar mantenimiento"}</h2></div></div>
           <div className="form-grid maintenance-form-grid">
             <label className="field"><span>Fecha</span><input onChange={(event) => setDraft((current) => ({ ...current, fecha: event.target.value }))} type="date" value={draft.fecha} /></label>
             <label className="field"><span>Tipo</span><select className="select-field" onChange={(event) => setDraft((current) => ({ ...current, tipo: event.target.value as MaintenanceDraft["tipo"] }))} value={draft.tipo}><option value="PREVENTIVO">Preventivo</option><option value="CORRECTIVO">Correctivo</option></select></label>
@@ -377,13 +435,13 @@ export function VehicleMaintenancePanel({ role = "administrador" }: { role?: "ad
             <label className="field"><span>Proximo kilometraje</span><input inputMode="numeric" onChange={(event) => setDraft((current) => ({ ...current, proximoKilometraje: event.target.value }))} value={draft.proximoKilometraje} /></label>
             <label className="field maintenance-description"><span>Descripcion del trabajo realizado</span><textarea className="text-area" onChange={(event) => setDraft((current) => ({ ...current, descripcion: event.target.value }))} rows={3} value={draft.descripcion} /></label>
           </div>
-          <div className="action-row"><button className="primary-button" disabled={isSavingMaintenance} onClick={() => void saveMaintenance()} type="button">{isSavingMaintenance ? "Guardando..." : "Registrar mantenimiento"}</button></div>
+          <div className="action-row"><button className="primary-button" disabled={isSavingMaintenance} onClick={() => void saveMaintenance()} type="button">{isSavingMaintenance ? "Guardando..." : editingId ? "Guardar correccion" : "Registrar mantenimiento"}</button>{editingId ? <button className="ghost-button" onClick={cancelEdit} type="button">Cancelar edicion</button> : null}</div>
         </section>
 
         <section className="content-card stack-md">
           <div className="section-title-row"><div><p className="eyebrow">Historial</p><h2>{vehicleRecords.length} mantenimiento(s) registrados</h2></div>{role === "administrador" ? <button className="primary-button" disabled={isExporting} onClick={() => void exportHistoryPdf()} type="button">{isExporting ? "Generando PDF..." : "Exportar hoja de vida PDF"}</button> : null}</div>
           <div className="maintenance-history">
-            {vehicleRecords.length === 0 ? <p className="muted">Aun no hay mantenimientos para este vehiculo.</p> : vehicleRecords.map((record) => <article className="maintenance-record" key={record.id}><div><strong>{formatDate(record.fecha)} | {record.tipo === "PREVENTIVO" ? "Preventivo" : "Correctivo"}</strong><p>{record.asunto}</p><p className="muted">{record.descripcion}</p></div><div className="maintenance-record__meta"><span>{record.lugar || "Sin lugar"}</span><span>KM {record.kilometraje_actual}</span>{record.proxima_fecha ? <span>Proxima: {formatDate(record.proxima_fecha)}</span> : null}{record.proximo_kilometraje ? <span>KM proximo: {record.proximo_kilometraje}</span> : null}</div></article>)}
+            {vehicleRecords.length === 0 ? <p className="muted">Aun no hay mantenimientos para este vehiculo.</p> : vehicleRecords.map((record) => <article className={record.id === editingId ? "maintenance-record is-editing" : "maintenance-record"} key={record.id}><div><strong>{formatDate(record.fecha)} | {record.tipo === "PREVENTIVO" ? "Preventivo" : "Correctivo"}</strong><p>{record.asunto}</p><p className="muted">{record.descripcion}</p></div><div className="maintenance-record__meta"><span>{record.lugar || "Sin lugar"}</span><span>KM {record.kilometraje_actual}</span>{record.proxima_fecha ? <span>Proxima: {formatDate(record.proxima_fecha)}</span> : null}{record.proximo_kilometraje ? <span>KM proximo: {record.proximo_kilometraje}</span> : null}{record.costo ? <span>Costo: {new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(Number(record.costo))}</span> : null}{role === "administrador" ? <span className="action-row" style={{ justifyContent: "flex-end", marginTop: 6 }}><button className="ghost-button small-button" onClick={() => startEdit(record)} type="button">Editar</button><button className="danger-button small-button" onClick={() => void deleteMaintenance(record)} type="button">Eliminar</button></span> : null}</div></article>)}
           </div>
         </section>
       </>}
