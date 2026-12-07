@@ -2291,6 +2291,32 @@ h3 {
   flex-shrink: 0;
 }
 
+.whatsapp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: #e7f8ee;
+  border: 1px solid #b6e6c8;
+  color: #128c4a;
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.whatsapp-button::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #25d366;
+}
+
+.whatsapp-button:hover {
+  background: #d6f3e2;
+}
+
 .alert-item__days {
   display: grid;
   justify-items: end;
@@ -2488,7 +2514,7 @@ h3 {
    Responsive
    --------------------------------------------------------------------- */
 
-@media (max-width: 1380px) {
+@media (max-width: 1560px) {
   .app-brand__name,
   .nav-user-pill__text {
     display: none;
@@ -2652,4 +2678,57 @@ h3 {
   .toolbar .select-field {
     width: 100%;
   }
+}
+
+
+/* ---------------------------------------------------------------------
+   Seguridad social
+   --------------------------------------------------------------------- */
+.input-compact {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #d9e0e8);
+  border-radius: 8px;
+  font: inherit;
+  background: var(--surface, #fff);
+}
+
+.drawer--wide {
+  width: min(920px, 100%);
+}
+
+.drawer__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  justify-content: flex-end;
+  position: sticky;
+  bottom: -24px;
+  margin: 0 -24px -24px;
+  padding: 14px 24px;
+  background: var(--surface, #fff);
+  border-top: 1px solid var(--line, #e2e7ee);
+}
+
+.upload-drop {
+  display: grid;
+  gap: 4px;
+  padding: 18px;
+  border: 2px dashed rgba(13, 138, 143, 0.45);
+  border-radius: 12px;
+  background: rgba(13, 138, 143, 0.06);
+  cursor: pointer;
+  text-align: center;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.upload-drop:hover {
+  background: rgba(13, 138, 143, 0.12);
+  border-color: #0d8a8f;
+}
+
+.upload-drop input[type="file"] {
+  display: none;
 }

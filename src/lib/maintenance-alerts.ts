@@ -3,7 +3,9 @@
 
 export type Severity = "VENCIDO" | "PROXIMO" | "AL_DIA";
 
-export type AlertCategory = "PREVENTIVO" | "REVISION" | "DOCUMENTO" | "PROGRAMADO" | "LICENCIA" | "HALLAZGO";
+export type AlertCategory = "PREVENTIVO" | "REVISION" | "DOCUMENTO" | "PROGRAMADO" | "LICENCIA" | "HALLAZGO" | "SEGURIDAD_SOCIAL";
+
+import { socialSecurityAlerts, type SocialSecurityInput } from "./social-security";
 
 export interface PlanRule {
   id: string;
@@ -184,6 +186,8 @@ export interface AlertInput {
   documents: DocumentRow[];
   drivers?: DriverRow[];
   currentKm?: Record<string, number>;
+  /** Seguridad social (solo administradores). */
+  socialSecurity?: SocialSecurityInput | null;
 }
 
 function appliesTo(plan: PlanRule, vehicleId: string) {
@@ -426,6 +430,8 @@ export function computeAlerts(input: AlertInput): Alert[] {
       conductorId: driver.id
     });
   }
+
+  if (input.socialSecurity) alerts.push(...socialSecurityAlerts(input.socialSecurity));
 
   const rank = { VENCIDO: 0, PROXIMO: 1, AL_DIA: 2 };
   return alerts.sort(

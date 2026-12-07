@@ -1,3 +1,4 @@
+import { addPeriods, dueDateForPeriod, estimatePeriod, periodLabel, periodStatuses } from "@/lib/social-security";
 import { computeAlerts, DOCUMENT_LABEL, dueDateInMonth, addMonths, type Alert } from "@/lib/maintenance-alerts";
 import { loadControlData } from "@/lib/maintenance-data";
 import { getAdminClient } from "@/lib/server/supabase-admin";
@@ -57,6 +58,7 @@ function allDayEvent(params: { uid: string; date: string; summary: string; descr
 function iconFor(alert: Alert) {
   if (alert.categoria === "DOCUMENTO") return "📄";
   if (alert.categoria === "LICENCIA") return "🪪";
+  if (alert.categoria === "SEGURIDAD_SOCIAL") return "🧾";
   if (alert.categoria === "REVISION" || alert.categoria === "HALLAZGO") return "📋";
   return "🔧";
 }
@@ -85,7 +87,7 @@ export async function GET(request: Request) {
     const prefix = overdue ? "VENCIDO · " : "";
     const label = alert.documentoTipo ? DOCUMENT_LABEL[alert.documentoTipo] : alert.titulo;
     const who = alert.placa ? `${alert.placa} · ` : "";
-    const description = `${alert.detalle}${alert.responsable ? `\nResponsable: ${alert.responsable}` : ""}\n\nVer en la plataforma: ${appUrl}/admin/alertas`;
+    const description = `${alert.detalle}${alert.responsable ? `\nResponsable: ${alert.responsable}` : ""}\n\nVer en la plataforma: ${appUrl}${alert.categoria === "SEGURIDAD_SOCIAL" ? "/admin/seguridad-social" : "/admin/alertas"}`;
 
     // La revision mensual se agrupa en un solo evento por mes (abajo).
     if (alert.planId && (alert.categoria === "REVISION" || alert.categoria === "HALLAZGO") && !overdue) continue;
@@ -134,6 +136,29 @@ export async function GET(request: Request) {
           summary: `📋 ${plan.nombre}`,
           description: `${plan.incluye ?? ""}\nVehiculos: ${placas.join(", ")}${plan.responsable ? `\nResponsable: ${plan.responsable}` : ""}\n\nRegistrar en: ${appUrl}/admin/mantenimientos`,
           alarmDays: plan.dias_aviso
+        })
+      );
+    }
+  }
+
+  // Seguridad social: fecha limite de los periodos aun no pagados (los vencidos/proximos ya vienen en las alertas).
+  if (data.socialSecurity) {
+    const ss = data.socialSecurity;
+    const pending = periodStatuses(ss).filter((row) => row.estado === "PENDIENTE");
+    const nextPeriod = addPeriods(data.today.slice(0, 7), 1);
+    const nextDue = dueDateForPeriod(nextPeriod, ss.config.nit);
+    const items = [...pending.map((row) => ({ periodo: row.periodo, fecha: row.fechaLimite, estimado: row.estimado }))];
+    if (!ss.planillas.some((row) => row.periodo === nextPeriod)) {
+      items.push({ periodo: nextPeriod, fecha: nextDue, estimado: estimatePeriod(nextPeriod, ss.workers, ss.params, ss.dayRows).total });
+    }
+    for (const item of items) {
+      events.push(
+        allDayEvent({
+          uid: `ss-${item.periodo}-${item.fecha}`,
+          date: item.fecha,
+          summary: `🧾 Pagar seguridad social ${periodLabel(item.periodo)}`,
+          description: `Planilla PILA en Aportes en Linea. Estimado $${Math.round(item.estimado).toLocaleString("es-CO")}.\nDespues de pagar, carga el PDF en: ${appUrl}/admin/seguridad-social`,
+          alarmDays: ss.config.dias_aviso
         })
       );
     }

@@ -17,6 +17,7 @@ import {
   type Severity
 } from "@/lib/maintenance-alerts";
 import { loadControlData, writeCachedSummary, type ControlData } from "@/lib/maintenance-data";
+import { authedFetch } from "@/lib/api-client";
 import { friendlyDbError, moneyInput, parseMoney } from "@/lib/services";
 import { supabase } from "@/lib/supabase";
 
@@ -34,7 +35,8 @@ const CATEGORY_LABEL: Record<string, string> = {
   HALLAZGO: "Hallazgo",
   DOCUMENTO: "Documento",
   PROGRAMADO: "Programado",
-  LICENCIA: "Licencia"
+  LICENCIA: "Licencia",
+  SEGURIDAD_SOCIAL: "Seguridad social"
 };
 
 const DOC_TYPES = Object.keys(DOCUMENT_LABEL);
@@ -89,6 +91,184 @@ function describePlan(plan: Pick<PlanRule, "frecuencia" | "intervalo_meses" | "d
   return `${base}${plan.intervalo_km ? ` o cada ${plan.intervalo_km.toLocaleString("es-CO")} km, lo que ocurra primero` : ""} · avisa ${plan.dias_aviso} dia(s) antes`;
 }
 
+type Contact = { conductorId: string; nombre: string; celular: string | null };
+
+/** Numero colombiano para wa.me: 3001234567 -> 573001234567. */
+function whatsappNumber(phone: string | null) {
+  const digits = (phone ?? "").replace(/\D/g, "");
+  if (digits.length === 10 && digits.startsWith("3")) return `57${digits}`;
+  if (digits.length === 12 && digits.startsWith("57")) return digits;
+  return "";
+}
+
+function whatsappLink(alert: Alert, contact?: Contact) {
+  const label = alert.documentoTipo ? DOCUMENT_LABEL[alert.documentoTipo] ?? alert.titulo : alert.titulo;
+  const greeting = contact ? `Hola ${contact.nombre.split(" ")[0]},` : "Hola,";
+  const status =
+    alert.severidad === "VENCIDO" ? "esta VENCIDO" : alert.diasRestantes !== null ? `vence en ${alert.diasRestantes} dia(s)` : "esta pendiente";
+  const text = `${greeting} recordatorio de Arenas Transporte: ${label}${alert.placa ? ` del vehiculo ${alert.placa}` : ""} ${status}. ${alert.detalle}`;
+  const number = whatsappNumber(contact?.celular ?? null);
+  return `https://wa.me/${number}?text=${encodeURIComponent(text)}`;
+}
+
+type Recipient = { id: string; nombre: string; email: string; nivel: "TODAS" | "VENCIDAS"; activo: boolean };
+type Delivery = { id: string; enviado_at: string; origen: string; destinatarios: string[]; vencidas: number; proximas: number; ok: boolean; mensaje: string | null };
+
+function EmailDigestCard() {
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [deliveries, setDeliveries] = useState<Delivery[]>([]);
+  const [draft, setDraft] = useState({ nombre: "", email: "", nivel: "TODAS" as Recipient["nivel"] });
+  const [testEmail, setTestEmail] = useState("");
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    if (!supabase) return;
+    const [r, d] = await Promise.all([
+      supabase.from("alertas_destinatarios").select("id, nombre, email, nivel, activo").order("nombre"),
+      supabase.from("alertas_envios").select("id, enviado_at, origen, destinatarios, vencidas, proximas, ok, mensaje").order("enviado_at", { ascending: false }).limit(5)
+    ]);
+    if (r.error) setNote({ ok: false, text: friendlyDbError(r.error.message).replace("2026-11-25_modulo_servicios_y_rutas.sql", "2026-12-07b_alertas_por_correo.sql") });
+    setRecipients((r.data ?? []) as Recipient[]);
+    setDeliveries((d.data ?? []) as Delivery[]);
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const add = async () => {
+    if (!supabase) return;
+    const email = draft.email.trim().toLowerCase();
+    if (!draft.nombre.trim() || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      setNote({ ok: false, text: "Escribe el nombre y un correo valido." });
+      return;
+    }
+    const { error } = await supabase.from("alertas_destinatarios").insert({ nombre: draft.nombre.trim(), email, nivel: draft.nivel });
+    if (error) {
+      setNote({ ok: false, text: /duplicate|unique/i.test(error.message) ? "Ese correo ya esta en la lista." : friendlyDbError(error.message) });
+      return;
+    }
+    setDraft({ nombre: "", email: "", nivel: "TODAS" });
+    setNote({ ok: true, text: `${email} recibira el resumen diario.` });
+    await load();
+  };
+
+  const update = async (recipient: Recipient, patch: Partial<Recipient>) => {
+    if (!supabase) return;
+    await supabase.from("alertas_destinatarios").update(patch).eq("id", recipient.id);
+    await load();
+  };
+
+  const remove = async (recipient: Recipient) => {
+    if (!supabase || !window.confirm(`Quitar a ${recipient.email} del resumen diario?`)) return;
+    await supabase.from("alertas_destinatarios").delete().eq("id", recipient.id);
+    await load();
+  };
+
+  const send = async (accion: "prueba" | "enviar") => {
+    setBusy(accion);
+    setNote(null);
+    const { data } = await authedFetch<{ ok?: boolean; mensaje?: string }>("/api/alertas/correo", {
+      method: "POST",
+      body: JSON.stringify({ accion, email: testEmail })
+    });
+    setBusy("");
+    setNote({ ok: Boolean(data.ok), text: data.mensaje ?? (data.ok ? "Listo." : "No fue posible enviar.") });
+    await load();
+  };
+
+  return (
+    <article className="table-card stack-md">
+      <div className="section-title-row">
+        <div>
+          <p className="eyebrow">Correo diario · 7:00 a. m.</p>
+          <h2>Quienes reciben las alertas por correo</h2>
+          <p className="muted">
+            Se envia desde el correo corporativo cada manana, solo si hay alertas vencidas o proximas. Cada persona puede recibir
+            todo el resumen o solo lo vencido.
+          </p>
+        </div>
+      </div>
+      {note ? <p className={note.ok ? "admin-alert" : "admin-alert admin-alert--danger"}>{note.text}</p> : null}
+      <div className="form-grid">
+        <label className="field">
+          <span>Nombre</span>
+          <input onChange={(event) => setDraft({ ...draft, nombre: event.target.value })} value={draft.nombre} />
+        </label>
+        <label className="field">
+          <span>Correo</span>
+          <input inputMode="email" onChange={(event) => setDraft({ ...draft, email: event.target.value })} value={draft.email} />
+        </label>
+        <label className="field">
+          <span>Recibe</span>
+          <select className="select-field" onChange={(event) => setDraft({ ...draft, nivel: event.target.value as Recipient["nivel"] })} value={draft.nivel}>
+            <option value="TODAS">Vencidas y proximas</option>
+            <option value="VENCIDAS">Solo vencidas</option>
+          </select>
+        </label>
+      </div>
+      <div className="action-row">
+        <button className="primary-button small-button" onClick={() => void add()} type="button">
+          + Agregar destinatario
+        </button>
+      </div>
+      {recipients.length ? (
+        <div className="stack-sm">
+          {recipients.map((recipient) => (
+            <div className="table-row compact" key={recipient.id}>
+              <div>
+                <strong>{recipient.nombre}</strong>
+                <p className="muted">
+                  {recipient.email} · {recipient.nivel === "TODAS" ? "Vencidas y proximas" : "Solo vencidas"}
+                </p>
+              </div>
+              <div className="action-row">
+                <label className="check-option">
+                  <input checked={recipient.activo} onChange={(event) => void update(recipient, { activo: event.target.checked })} type="checkbox" />
+                  Activo
+                </label>
+                <button className="icon-button" onClick={() => void remove(recipient)} title="Quitar" type="button">
+                  ✕
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="muted">Aun no hay destinatarios.</p>
+      )}
+      <div className="action-row">
+        <input className="input" onChange={(event) => setTestEmail(event.target.value)} placeholder="correo para la prueba" style={{ maxWidth: 260 }} value={testEmail} />
+        <button className="ghost-button small-button" disabled={Boolean(busy) || !testEmail} onClick={() => void send("prueba")} type="button">
+          {busy === "prueba" ? "Enviando..." : "Enviar prueba"}
+        </button>
+        <button className="secondary-button small-button" disabled={Boolean(busy) || !recipients.length} onClick={() => void send("enviar")} type="button">
+          {busy === "enviar" ? "Enviando..." : "Enviar resumen ahora"}
+        </button>
+      </div>
+      {deliveries.length ? (
+        <div className="stack-sm">
+          <span className="field-hint">Ultimos envios</span>
+          {deliveries.map((row) => (
+            <div className="table-row compact" key={row.id}>
+              <div>
+                <strong>
+                  {new Date(row.enviado_at).toLocaleString("es-CO", { timeZone: "America/Bogota", dateStyle: "short", timeStyle: "short" })}
+                </strong>
+                <p className="muted">{row.mensaje}</p>
+              </div>
+              <span className={`status-pill ${row.ok ? "status-pill--ok" : "status-pill--danger"}`}>
+                {row.origen === "CRON" ? "Automatico" : row.origen === "PRUEBA" ? "Prueba" : "Manual"}
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 function maintenanceLink(alert: Alert) {
   const params = new URLSearchParams();
   if (alert.vehiculoId) params.set("vehiculo", alert.vehiculoId);
@@ -108,9 +288,26 @@ export function MaintenanceAlertsPanel() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ tone: "ok" | "danger" | "warn"; text: string } | null>(null);
 
+  const [contacts, setContacts] = useState<{ byVehicle: Record<string, Contact[]>; byDriver: Record<string, Contact> }>({ byVehicle: {}, byDriver: {} });
+
   const load = useCallback(async () => {
     const result = await loadControlData({ includeDrivers: true });
     setData(result);
+    if (supabase) {
+      const [assignments, drivers] = await Promise.all([
+        supabase.from("asignaciones_vehiculo_conductor").select("vehiculo_id, conductor_id").eq("activa", true),
+        supabase.from("conductores").select("id, nombre_completo, celular").eq("estado", "ACTIVO")
+      ]);
+      const byDriver: Record<string, Contact> = {};
+      ((drivers.data ?? []) as Array<{ id: string; nombre_completo: string; celular: string | null }>).forEach((row) => {
+        byDriver[row.id] = { conductorId: row.id, nombre: row.nombre_completo, celular: row.celular };
+      });
+      const byVehicle: Record<string, Contact[]> = {};
+      ((assignments.data ?? []) as Array<{ vehiculo_id: string; conductor_id: string }>).forEach((row) => {
+        if (byDriver[row.conductor_id]) byVehicle[row.vehiculo_id] = [...(byVehicle[row.vehiculo_id] ?? []), byDriver[row.conductor_id]];
+      });
+      setContacts({ byVehicle, byDriver });
+    }
     if (result.error) setMessage({ tone: "danger", text: result.error });
   }, []);
 
@@ -360,7 +557,7 @@ export function MaintenanceAlertsPanel() {
             ["alertas", `Alertas (${summary.total})`],
             ["cumplimiento", "Cumplimiento"],
             ["documentos", "SOAT y documentos"],
-            ["reglas", "Recordatorios"]
+            ["reglas", "Recordatorios y correo"]
           ] as Array<[Tab, string]>
         ).map(([key, label]) => (
           <button className={tab === key ? "tab is-active" : "tab"} key={key} onClick={() => setTab(key)} role="tab" type="button">
@@ -386,6 +583,7 @@ export function MaintenanceAlertsPanel() {
               <option value="DOCUMENTO">SOAT y documentos</option>
               <option value="PROGRAMADO">Programado en registro</option>
               <option value="LICENCIA">Licencias de conduccion</option>
+              <option value="SEGURIDAD_SOCIAL">Seguridad social (PILA)</option>
             </select>
             <select className="select-field" onChange={(event) => setVehicleFilter(event.target.value)} value={vehicleFilter}>
               <option value="">Todos los vehiculos</option>
@@ -421,6 +619,24 @@ export function MaintenanceAlertsPanel() {
                     {alert.responsable ? <p className="muted">Responsable: {alert.responsable}</p> : null}
                   </div>
                   <div className="alert-item__side">
+                    {(() => {
+                      const contact = alert.conductorId
+                        ? contacts.byDriver[alert.conductorId]
+                        : alert.vehiculoId
+                          ? contacts.byVehicle[alert.vehiculoId]?.[0]
+                          : undefined;
+                      return (
+                        <a
+                          className="whatsapp-button"
+                          href={whatsappLink(alert, contact)}
+                          rel="noreferrer"
+                          target="_blank"
+                          title={contact ? `Enviar a ${contact.nombre}${contact.celular ? "" : " (sin celular registrado)"}` : "Elegir contacto en WhatsApp"}
+                        >
+                          WhatsApp{contact ? ` · ${contact.nombre.split(" ")[0]}` : ""}
+                        </a>
+                      );
+                    })()}
                     {alert.diasRestantes !== null ? (
                       <span className="alert-item__days">
                         {alert.diasRestantes < 0 ? `${Math.abs(alert.diasRestantes)} d` : alert.diasRestantes === 0 ? "Hoy" : `${alert.diasRestantes} d`}
@@ -431,6 +647,10 @@ export function MaintenanceAlertsPanel() {
                       <button className="secondary-button small-button" onClick={() => openDoc(alert.vehiculoId as string, alert.documentoTipo as string)} type="button">
                         {alert.fechaLimite ? "Renovar" : "Registrar"}
                       </button>
+                    ) : alert.categoria === "SEGURIDAD_SOCIAL" ? (
+                      <Link className="secondary-button small-button" href="/admin/seguridad-social">
+                        {alert.key.startsWith("ss-pdf-") ? "Cargar PDF" : "Registrar pago"}
+                      </Link>
                     ) : alert.categoria === "LICENCIA" ? (
                       <Link className="ghost-button small-button" href="/admin/flota">
                         Actualizar
@@ -636,6 +856,7 @@ export function MaintenanceAlertsPanel() {
               + Nuevo recordatorio
             </button>
           </div>
+          <EmailDigestCard />
           <article className="banner">
             <strong>Recibir estos recordatorios en Google Calendar (celular)</strong>
             <p>

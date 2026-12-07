@@ -34,6 +34,7 @@ export const EXPENSE_CATEGORIES: Record<string, string> = {
   SEGUROS_DOCUMENTOS: "Seguros y documentos",
   IMPUESTOS: "Impuestos",
   ADMINISTRATIVO: "Administrativo",
+  SEGURIDAD_SOCIAL: "Seguridad social (PILA)",
   OTRO: "Otro"
 };
 
@@ -107,6 +108,7 @@ function guessCategory(text: string) {
   if (/peaje/.test(value)) return "PEAJES";
   if (/lavad/.test(value)) return "LAVADO";
   if (/parqueadero|parking/.test(value)) return "PARQUEADERO";
+  if (/seguridad social|pila|aportes en linea|parafiscal/.test(value)) return "SEGURIDAD_SOCIAL";
   if (/soat|seguro|tecnomecanica|revision|poliza/.test(value)) return "SEGUROS_DOCUMENTOS";
   if (/mantenimiento|aceite|llanta|repuesto|taller/.test(value)) return "MANTENIMIENTO";
   if (/conductor|nomina|aux/.test(value)) return "CONDUCTOR";

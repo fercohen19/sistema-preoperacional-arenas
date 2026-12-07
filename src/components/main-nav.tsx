@@ -24,6 +24,7 @@ const adminLinks: NavLink[] = [
   { href: "/admin/flota" as Route, label: "Flota", icon: "truck" },
   { href: "/admin/alertas" as Route, label: "Alertas", icon: "bell" },
   { href: "/admin/finanzas" as Route, label: "Costos", icon: "money" },
+  { href: "/admin/seguridad-social" as Route, label: "Seg. social", icon: "users" },
   { href: "/admin/fuec" as Route, label: "FUEC", icon: "file" },
   { href: "/admin/mantenimientos" as Route, label: "Mantenimientos", icon: "wrench" }
 ];
