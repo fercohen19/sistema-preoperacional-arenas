@@ -2219,8 +2219,289 @@ h3 {
 }
 
 /* ---------------------------------------------------------------------
+   Alertas de mantenimiento
+   --------------------------------------------------------------------- */
+
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.nav-badge--warn {
+  background: var(--coral);
+  color: var(--ink);
+}
+
+.alert-list {
+  display: grid;
+  gap: 10px;
+}
+
+.alert-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  border-left: 5px solid var(--ok);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  animation: rise-in 0.35s var(--ease) both;
+}
+
+.alert-item--VENCIDO {
+  border-left-color: var(--danger);
+  background: linear-gradient(90deg, #fff6f4, var(--surface) 45%);
+}
+
+.alert-item--PROXIMO {
+  border-left-color: var(--gold);
+  background: linear-gradient(90deg, #fffaf0, var(--surface) 45%);
+}
+
+.alert-item__main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.alert-item__main p {
+  margin: 0;
+}
+
+.alert-item__plate {
+  letter-spacing: 0.05em;
+  color: var(--ink);
+}
+
+.alert-item__side {
+  display: grid;
+  justify-items: end;
+  align-content: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.alert-item__days {
+  display: grid;
+  justify-items: end;
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.alert-item--VENCIDO .alert-item__days {
+  color: var(--danger);
+}
+
+.alert-item__days small {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.compliance-cell {
+  display: inline-block;
+  min-width: 78px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  text-align: center;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.compliance-cell--CUMPLIDA {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.compliance-cell--CON_HALLAZGOS {
+  background: var(--gold-soft);
+  color: #8a5d00;
+}
+
+.compliance-cell--NO_REALIZADA {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.compliance-cell--SIN_DATO {
+  color: var(--muted);
+}
+
+.compliance-cell--PENDIENTE {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.doc-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 110px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: left;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.85rem;
+}
+
+.doc-cell small {
+  font-weight: 700;
+  font-size: 0.74rem;
+}
+
+.doc-cell--ok {
+  border-color: #cfeadb;
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.doc-cell--warn {
+  border-color: rgba(230, 174, 46, 0.5);
+  background: var(--gold-soft);
+  color: #8a5d00;
+}
+
+.doc-cell--danger {
+  border-color: rgba(196, 50, 31, 0.3);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.doc-cell--muted {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.driver-vehicle-alerts {
+  display: grid;
+  gap: 8px;
+}
+
+.vehicle-status {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.vehicle-status__item {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--ok);
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+
+.vehicle-status__item--VENCIDO {
+  border-top-color: var(--danger);
+}
+
+.vehicle-status__item--PROXIMO {
+  border-top-color: var(--gold);
+}
+
+.checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+}
+
+.checklist-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.88rem;
+}
+
+.checklist-item small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.mini-toggle {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.mini-toggle button {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.mini-toggle button.is-ok {
+  background: var(--ok);
+  color: #fff;
+}
+
+.mini-toggle button.is-bad {
+  background: var(--danger);
+  color: #fff;
+}
+
+@media (max-width: 900px) {
+  .alert-item {
+    flex-direction: column;
+  }
+
+  .alert-item__side {
+    justify-items: start;
+    grid-auto-flow: column;
+    align-items: center;
+  }
+}
+
+/* ---------------------------------------------------------------------
    Responsive
    --------------------------------------------------------------------- */
+
+@media (max-width: 1380px) {
+  .app-brand__name,
+  .nav-user-pill__text {
+    display: none;
+  }
+
+  .nav-user-pill {
+    padding: 4px;
+  }
+
+  .main-nav__link {
+    padding: 9px 11px;
+  }
+}
 
 @media (max-width: 1100px) {
   .routes-layout {

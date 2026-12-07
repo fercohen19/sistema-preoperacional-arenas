@@ -22,6 +22,7 @@ export type IconName =
   | "pin"
   | "users"
   | "money"
+  | "bell"
   | "truck";
 
 const paths: Record<IconName, React.ReactNode> = {
@@ -65,6 +66,12 @@ const paths: Record<IconName, React.ReactNode> = {
     <>
       <path d="M12 21s7-6.1 7-11.5A7 7 0 0 0 5 9.5C5 14.9 12 21 12 21z" />
       <circle cx="12" cy="9.5" r="2.5" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z" />
+      <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
     </>
   ),
   money: (

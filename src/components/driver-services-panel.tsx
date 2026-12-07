@@ -25,6 +25,8 @@ import {
   type StopLogRecord
 } from "@/lib/services";
 import { supabase } from "@/lib/supabase";
+import { computeAlerts, type Alert } from "@/lib/maintenance-alerts";
+import { loadControlData } from "@/lib/maintenance-data";
 import { StatusPill } from "./status-pill";
 
 function nowBogotaMinutes() {
@@ -80,6 +82,7 @@ export function DriverServicesPanel({ compact = false }: { compact?: boolean }) 
   const [message, setMessage] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [vehicleAlerts, setVehicleAlerts] = useState<Alert[]>([]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(nowBogotaMinutes()), 30000);
@@ -105,6 +108,19 @@ export function DriverServicesPanel({ compact = false }: { compact?: boolean }) 
           .eq("cerrada", true)
           .limit(1);
         setPreopDone(Boolean(data?.length));
+        // Avisos de mantenimiento y documentos de los vehiculos asignados.
+        const { data: assigned } = await supabase
+          .from("asignaciones_vehiculo_conductor")
+          .select("vehiculo_id")
+          .eq("conductor_id", id)
+          .eq("activa", true);
+        const vehicleIds = [...new Set((assigned ?? []).map((row) => row.vehiculo_id as string))];
+        if (vehicleIds.length) {
+          const control = await loadControlData({ vehicleIds });
+          if (!control.error) {
+            setVehicleAlerts(computeAlerts(control).filter((alert) => alert.severidad !== "AL_DIA" && alert.categoria !== "LICENCIA"));
+          }
+        }
       }
     })();
   }, [loading, today, user?.documento]);
@@ -238,6 +254,23 @@ export function DriverServicesPanel({ compact = false }: { compact?: boolean }) 
             Hacerlo ahora
           </Link>
         </p>
+      ) : null}
+
+      {vehicleAlerts.length ? (
+        <div className="driver-vehicle-alerts">
+          <strong>Avisos de tu vehiculo</strong>
+          {vehicleAlerts.slice(0, 5).map((alert) => (
+            <div className={`alert-item alert-item--${alert.severidad}`} key={alert.key}>
+              <div className="alert-item__main">
+                <strong>
+                  {alert.placa} · {alert.titulo}
+                </strong>
+                <p className="muted">{alert.detalle}</p>
+              </div>
+            </div>
+          ))}
+          <span className="muted">Informa a administracion si ya se resolvio.</span>
+        </div>
       ) : null}
 
       <div className="stats-grid">

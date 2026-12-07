@@ -21,7 +21,8 @@ export type VehicleHistoryProfile = {
 
 export type VehicleMaintenancePdfRecord = {
   fecha: string;
-  tipo: "PREVENTIVO" | "CORRECTIVO";
+  tipo: "PREVENTIVO" | "CORRECTIVO" | "REVISION";
+  responsable?: string | null;
   asunto: string;
   descripcion: string;
   lugar?: string | null;
@@ -230,7 +231,7 @@ export async function generateVehicleHistoryPdf(params: {
   for (const record of records) {
     const values = [
       formatDate(record.fecha),
-      record.tipo === "PREVENTIVO" ? "Mant. preventivo" : "Mant. correctivo",
+      record.tipo === "PREVENTIVO" ? "Mant. preventivo" : record.tipo === "REVISION" ? "Revision mensual" : "Mant. correctivo",
       `${record.asunto}. ${record.descripcion}`,
       display(record.lugar),
       String(record.kilometrajeActual),
